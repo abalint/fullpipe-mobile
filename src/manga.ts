@@ -305,6 +305,43 @@ export function loadLocalMangaVoice(ep: string): Promise<MangaVoiceIndex | null>
   return readLocalJson<MangaVoiceIndex>(getMangaRecord(ep)?.voicePath);
 }
 
+const NEXT_POS_KEY = "fp.manga.nextpos"; // where the reader's next-bubble button was dragged to
+
+/** The next-bubble button's chosen spot: its centre as fractions of the
+    stage (0–1 each), so it keeps its place when the fold opens or the
+    phone turns. null = never dragged (the default spot above the bottom bar). */
+export function nextButtonPos(): { fx: number; fy: number } | null {
+  try {
+    const raw = localStorage.getItem(NEXT_POS_KEY);
+    if (!raw) return null;
+    const v = JSON.parse(raw) as { fx?: unknown; fy?: unknown };
+    if (typeof v.fx !== "number" || typeof v.fy !== "number" || !isFinite(v.fx) || !isFinite(v.fy)) return null;
+    return { fx: v.fx, fy: v.fy };
+  } catch {
+    return null;
+  }
+}
+
+export function setNextButtonPos(pos: { fx: number; fy: number }): void {
+  localStorage.setItem(NEXT_POS_KEY, JSON.stringify(pos));
+}
+
+/** The button's top-left (css px) for a centre at (cx, cy), kept wholly on
+    a stage of sw×sh with `margin` px of breathing room from each edge —
+    a drag past the edge, or a spot saved on a wider screen, stays reachable. */
+export function clampButton(
+  cx: number, cy: number, w: number, h: number, sw: number, sh: number, margin = 8,
+): { left: number; top: number } {
+  const minL = margin;
+  const maxL = Math.max(minL, sw - w - margin);
+  const minT = margin;
+  const maxT = Math.max(minT, sh - h - margin);
+  return {
+    left: Math.min(maxL, Math.max(minL, cx - w / 2)),
+    top: Math.min(maxT, Math.max(minT, cy - h / 2)),
+  };
+}
+
 /** The bubble after `current` in the track — the index lists its clips in
     reading order (tools.manga_voice builds it from the script, page by
     page, bubble by bubble), so "play the next bubble" is the next clip.

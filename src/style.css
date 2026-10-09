@@ -838,6 +838,9 @@ button.more { display: block; margin: 12px auto 24px; }
            max-width: 60vw; overflow: hidden; text-overflow: ellipsis; }
 .mg-next:active { background: #444; }
 .mg-next[hidden] { display: none; }
+.mg-next { touch-action: none; } /* dragged to taste: a still press plays, a drag moves it */
+.mg-next.placed { bottom: auto; transform: none; } /* left/top set in code (manga.ts clampButton) */
+.mg-next.dragging { opacity: .85; border-color: var(--accent); }
 
 /* Ambience (views/ambience-panel.ts): the strip above the nav while a mix
    plays, the ♫ buttons, and the sheet. The sheet sits above the manga

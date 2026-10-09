@@ -68,9 +68,12 @@ import {
   loadLocalManga,
   loadLocalMangaDefinitions,
   loadLocalMangaTranscript,
+  clampButton,
   loadLocalMangaVoice,
+  nextButtonPos,
   nextVoiceClip,
   pageImageSrc,
+  setNextButtonPos,
   readingMode,
   ReadRecorder,
   refreshMangaSidecars,
@@ -230,7 +233,10 @@ export function mangaReaderView(episodeId: string): HTMLElement {
   const syncNext = () => {
     const next = nextVoiceClip(voiceClips, spoken);
     nextBtn.hidden = !next;
-    if (next) nextBtn.textContent = next.speaker ? `▶ ${next.speaker}` : "▶ next";
+    if (next) {
+      nextBtn.textContent = next.speaker ? `▶ ${next.speaker}` : "▶ next";
+      placeNext(); // the label's width changed: keep the spot on the stage
+    }
   };
   const applyVoice = (idx: MangaVoiceIndex | null) => {
     voiceBySent = new Map();
@@ -760,7 +766,65 @@ export function mangaReaderView(episodeId: string): HTMLElement {
     }
     void speak(next);
   };
-  nextBtn.addEventListener("click", () => void speakNext());
+
+  // The button is dragged to wherever the thumb likes it and stays there
+  // (a spot saved as fractions of the stage, so it survives the fold
+  // opening); a still press on it plays the next bubble, a drag only moves it.
+  const placeNext = () => {
+    const pos = nextButtonPos();
+    if (!pos) return;
+    const { left, top } = clampButton(
+      pos.fx * root.clientWidth, pos.fy * root.clientHeight,
+      nextBtn.offsetWidth, nextBtn.offsetHeight, root.clientWidth, root.clientHeight,
+    );
+    nextBtn.classList.add("placed");
+    nextBtn.style.left = `${left}px`;
+    nextBtn.style.top = `${top}px`;
+  };
+  let nextDrag: { id: number; x0: number; y0: number; cx: number; cy: number; moved: boolean } | null = null;
+  nextBtn.addEventListener("pointerdown", (e) => {
+    if (nextDrag) return;
+    const r = nextBtn.getBoundingClientRect();
+    const rr = root.getBoundingClientRect();
+    nextDrag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, cx: r.left - rr.left + r.width / 2, cy: r.top - rr.top + r.height / 2, moved: false };
+    nextBtn.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  nextBtn.addEventListener("pointermove", (e) => {
+    const d = nextDrag;
+    if (!d || e.pointerId !== d.id) return;
+    const dx = e.clientX - d.x0;
+    const dy = e.clientY - d.y0;
+    if (!d.moved && Math.hypot(dx, dy) < TAP_SLOP) return;
+    d.moved = true;
+    nextBtn.classList.add("placed", "dragging");
+    const { left, top } = clampButton(
+      d.cx + dx, d.cy + dy, nextBtn.offsetWidth, nextBtn.offsetHeight, root.clientWidth, root.clientHeight,
+    );
+    nextBtn.style.left = `${left}px`;
+    nextBtn.style.top = `${top}px`;
+  });
+  const endNextDrag = (e: PointerEvent, act: boolean) => {
+    const d = nextDrag;
+    if (!d || e.pointerId !== d.id) return;
+    nextDrag = null;
+    nextBtn.classList.remove("dragging");
+    try {
+      nextBtn.releasePointerCapture(e.pointerId);
+    } catch {
+      /* already released */
+    }
+    if (d.moved) {
+      const r = nextBtn.getBoundingClientRect();
+      const rr = root.getBoundingClientRect();
+      setNextButtonPos({
+        fx: (r.left - rr.left + r.width / 2) / Math.max(1, root.clientWidth),
+        fy: (r.top - rr.top + r.height / 2) / Math.max(1, root.clientHeight),
+      });
+    } else if (act) void speakNext();
+  };
+  nextBtn.addEventListener("pointerup", (e) => endNextDrag(e, true));
+  nextBtn.addEventListener("pointercancel", (e) => endNextDrag(e, false));
 
   // --- gestures --------------------------------------------------------------------
   // One pointer: tap (word → popup; zone → turn / chrome; double → zoom),
@@ -992,7 +1056,10 @@ export function mangaReaderView(episodeId: string): HTMLElement {
   };
 
   // --- lifecycle -----------------------------------------------------------------
-  const onResize = () => relayout();
+  const onResize = () => {
+    relayout();
+    placeNext(); // the fold opened / the phone turned: same fraction of the new stage
+  };
   window.addEventListener("resize", onResize);
   const onVisibility = () => {
     if (document.hidden) recorder?.pause();

@@ -40,7 +40,10 @@ vi.mock("@capacitor/core", async (importOriginal) => ({
   Capacitor: { convertFileSrc: (u: string) => u.replace("file://", "capacitor://"), isNativePlatform: () => false },
 }));
 
-import { downloadMangaVoice, getMangaRecord, loadLocalMangaVoice, nextVoiceClip, voiceClipSrc } from "./manga";
+import {
+  clampButton, downloadMangaVoice, getMangaRecord, loadLocalMangaVoice, nextButtonPos, nextVoiceClip,
+  setNextButtonPos, voiceClipSrc,
+} from "./manga";
 import { saveSettings } from "./store";
 
 const EP = "manga_dandadan_v02";
@@ -141,5 +144,24 @@ describe("nextVoiceClip", () => {
   it("matches by page + bubble, not object identity (a re-pulled index is a new object)", () => {
     const again = JSON.parse(JSON.stringify(clips));
     expect(nextVoiceClip(again, clips[0])).toEqual(clips[1]);
+  });
+});
+
+describe("next-bubble button placement", () => {
+  it("no spot until dragged; then remembered as stage fractions", () => {
+    expect(nextButtonPos()).toBeNull();
+    setNextButtonPos({ fx: 0.25, fy: 0.9 });
+    expect(nextButtonPos()).toEqual({ fx: 0.25, fy: 0.9 });
+    localStorage.setItem("fp.manga.nextpos", "{bad");
+    expect(nextButtonPos()).toBeNull();
+    localStorage.setItem("fp.manga.nextpos", JSON.stringify({ fx: "1", fy: 2 }));
+    expect(nextButtonPos()).toBeNull();
+  });
+
+  it("clamps the button wholly onto the stage", () => {
+    expect(clampButton(200, 300, 100, 40, 400, 800)).toEqual({ left: 150, top: 280 }); // centred as asked
+    expect(clampButton(-50, -50, 100, 40, 400, 800)).toEqual({ left: 8, top: 8 }); // dragged off the top-left
+    expect(clampButton(1000, 1000, 100, 40, 400, 800)).toEqual({ left: 292, top: 752 }); // off the bottom-right
+    expect(clampButton(200, 300, 500, 40, 400, 800).left).toBe(8); // wider than the stage: pinned left
   });
 });
