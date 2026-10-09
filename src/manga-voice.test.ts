@@ -40,7 +40,7 @@ vi.mock("@capacitor/core", async (importOriginal) => ({
   Capacitor: { convertFileSrc: (u: string) => u.replace("file://", "capacitor://"), isNativePlatform: () => false },
 }));
 
-import { downloadMangaVoice, getMangaRecord, loadLocalMangaVoice, voiceClipSrc } from "./manga";
+import { downloadMangaVoice, getMangaRecord, loadLocalMangaVoice, nextVoiceClip, voiceClipSrc } from "./manga";
 import { saveSettings } from "./store";
 
 const EP = "manga_dandadan_v02";
@@ -120,5 +120,26 @@ describe("downloadMangaVoice", () => {
     server.set(`${V_URL}/001_0.mp3`, "MP3-B");
     await downloadMangaVoice(EP);
     expect(getMangaRecord(EP)?.voiceClips).toBe(2);
+  });
+});
+
+describe("nextVoiceClip", () => {
+  const clips = index("t", ["001_0.mp3", "001_2.mp3", "002_0.mp3"]).clips
+    .map((c, i) => ({ ...c, page: i < 2 ? 0 : 1, k: i < 2 ? i * 2 : 0 }));
+
+  it("the clip after the one just spoken, in the track's reading order", () => {
+    expect(nextVoiceClip(clips, clips[0])).toBe(clips[1]);
+    expect(nextVoiceClip(clips, clips[1])).toBe(clips[2]); // onto the next page
+  });
+
+  it("nothing after the last bubble, before any bubble, or for a clip the track no longer has", () => {
+    expect(nextVoiceClip(clips, clips[2])).toBeNull();
+    expect(nextVoiceClip(clips, null)).toBeNull();
+    expect(nextVoiceClip(clips, { ...clips[0], k: 99 })).toBeNull();
+  });
+
+  it("matches by page + bubble, not object identity (a re-pulled index is a new object)", () => {
+    const again = JSON.parse(JSON.stringify(clips));
+    expect(nextVoiceClip(again, clips[0])).toEqual(clips[1]);
   });
 });

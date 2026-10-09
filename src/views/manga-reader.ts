@@ -69,6 +69,7 @@ import {
   loadLocalMangaDefinitions,
   loadLocalMangaTranscript,
   loadLocalMangaVoice,
+  nextVoiceClip,
   pageImageSrc,
   readingMode,
   ReadRecorder,
@@ -178,7 +179,13 @@ export function mangaReaderView(episodeId: string): HTMLElement {
   slider.className = "mg-slider";
   const counter = el("span", "mg-counter");
   bottom.append(slider, counter);
-  root.append(stage, top, bottom);
+  // "play the next bubble": appears once a bubble has been read aloud
+  // (long-press / popup ▶) and follows the track from there — one tap per
+  // bubble, in reading order, turning the page when the next one is over
+  const nextBtn = el("button", "mg-next", "▶") as HTMLButtonElement;
+  nextBtn.title = "play the next bubble";
+  nextBtn.hidden = true;
+  root.append(stage, top, bottom, nextBtn);
 
   const syncHl = () => {
     const tier = getMangaTier();
@@ -215,10 +222,21 @@ export function mangaReaderView(episodeId: string): HTMLElement {
   // the voice track (one clip per bubble, pulled with / after the volume):
   // sentence idx → clip, so a tapped word or a long-pressed bubble finds its line
   let voiceBySent = new Map<number, MangaVoiceClip>();
+  let voiceClips: MangaVoiceClip[] = []; // the track in reading order
+  let spoken: MangaVoiceClip | null = null; // the bubble last read aloud
   let speaking: HTMLAudioElement | null = null;
+  /** Show the next-bubble button while there is a bubble after the one
+      last spoken; its label names who speaks next. */
+  const syncNext = () => {
+    const next = nextVoiceClip(voiceClips, spoken);
+    nextBtn.hidden = !next;
+    if (next) nextBtn.textContent = next.speaker ? `▶ ${next.speaker}` : "▶ next";
+  };
   const applyVoice = (idx: MangaVoiceIndex | null) => {
     voiceBySent = new Map();
-    for (const c of idx?.clips ?? []) for (const si of c.sents) voiceBySent.set(si, c);
+    voiceClips = idx?.clips ?? [];
+    for (const c of voiceClips) for (const si of c.sents) voiceBySent.set(si, c);
+    syncNext();
   };
   /** Play one bubble's clip (the previous one stops); the bubble is outlined
       while it speaks. The clip is a local file through the webview's file
@@ -235,6 +253,8 @@ export function mangaReaderView(episodeId: string): HTMLElement {
     }
     const a = new Audio(src);
     speaking = a;
+    spoken = clip;
+    syncNext();
     const target = blk ?? root.querySelector<HTMLElement>(`.mg-block[data-k="${clip.k}"][data-page="${clip.page}"]`);
     target?.classList.add("speaking");
     // music under the voice drops to a murmur while it speaks (the native
@@ -727,6 +747,20 @@ export function mangaReaderView(episodeId: string): HTMLElement {
   });
 
   const toggleChrome = () => root.classList.toggle("chrome-hidden");
+
+  /** Read the bubble after the last one aloud; when it sits on another
+      page the reader goes there first (paged: that page; continuous: the
+      strip scrolls to it), so following a scene by ear also turns the pages. */
+  const speakNext = async () => {
+    const next = nextVoiceClip(voiceClips, spoken);
+    if (!next) return;
+    if (next.page !== page) {
+      popup.hide();
+      await showPage(next.page);
+    }
+    void speak(next);
+  };
+  nextBtn.addEventListener("click", () => void speakNext());
 
   // --- gestures --------------------------------------------------------------------
   // One pointer: tap (word → popup; zone → turn / chrome; double → zoom),

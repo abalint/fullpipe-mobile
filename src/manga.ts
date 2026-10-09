@@ -19,7 +19,7 @@ import type { ApiError } from "./api";
 import { getSettings, newId, recordViewSegment, setOpenViewSegment } from "./store";
 import { readLocalJson, SIDECAR_FORMAT } from "./video";
 import { dayKey, mergeRanges } from "./viewtime";
-import type { Definitions, MangaDoc, MangaVoiceIndex, TranscriptDoc, ViewSegment } from "./types";
+import type { Definitions, MangaDoc, MangaVoiceClip, MangaVoiceIndex, TranscriptDoc, ViewSegment } from "./types";
 
 export interface MangaRecord {
   docPath: string;
@@ -303,6 +303,17 @@ export function loadLocalMangaDefinitions(ep: string): Promise<Definitions | nul
 
 export function loadLocalMangaVoice(ep: string): Promise<MangaVoiceIndex | null> {
   return readLocalJson<MangaVoiceIndex>(getMangaRecord(ep)?.voicePath);
+}
+
+/** The bubble after `current` in the track — the index lists its clips in
+    reading order (tools.manga_voice builds it from the script, page by
+    page, bubble by bubble), so "play the next bubble" is the next clip.
+    null at the end of the volume, or when `current` isn't in this track
+    (a re-render dropped it). */
+export function nextVoiceClip(clips: MangaVoiceClip[], current: MangaVoiceClip | null): MangaVoiceClip | null {
+  if (!current) return null;
+  const i = clips.findIndex((c) => c.page === current.page && c.k === current.k);
+  return i >= 0 ? clips[i + 1] ?? null : null;
 }
 
 /** Pull the volume's voice track — the index (404 = the PC hasn't rendered
