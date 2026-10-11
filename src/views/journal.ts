@@ -10,6 +10,11 @@
 // friend, then plain-English notes on what changed. A ✓ on the closed row
 // marks a reviewed entry; editing it again greys the ✓ and labels the
 // review "for an earlier draft" until the next /journal run.
+//
+// Time on this tab is recorded as a `write` sitting (viewtime.ts
+// WriteRecorder — output, shown apart from watching / reading / listening
+// on the Progress tab): every second the tab is on screen with the app in
+// the foreground counts — typing, rereading, going over the reviews alike.
 
 import { api } from "../api";
 import {
@@ -21,6 +26,7 @@ import {
   saveJournalEntry,
 } from "../store";
 import { flushOutbox, flushSoon } from "../sync";
+import { WriteRecorder } from "../viewtime";
 import type { JournalEntry } from "../types";
 
 const AUTOSAVE_MS = 600;
@@ -175,6 +181,24 @@ export function journalView(): HTMLElement {
   root.appendChild(el("h1", "", "Journal"));
   const list = el("div", "entries");
   root.appendChild(list);
+
+  // writing time: one sitting per visit to the tab, checkpointed every few
+  // seconds against a process kill, closed on the way to another tab
+  const recorder = new WriteRecorder();
+  recorder.start();
+  const ticker = setInterval(() => recorder.checkpoint(), 5000);
+  const onVisibility = () => {
+    if (document.hidden) recorder.pause();
+    else recorder.resume();
+  };
+  document.addEventListener("visibilitychange", onVisibility);
+  const cleanup = () => {
+    clearInterval(ticker);
+    recorder.close();
+    document.removeEventListener("visibilitychange", onVisibility);
+    void flushOutbox();
+  };
+  window.addEventListener("hashchange", cleanup, { once: true });
 
   const paint = () => {
     list.textContent = "";

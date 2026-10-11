@@ -140,10 +140,11 @@ function renderStats(bannerBox: HTMLElement, root: HTMLElement, s: Stats): void 
   }
 }
 
-const MEDIA: { key: "watch" | "read" | "listen"; label: string }[] = [
+const MEDIA: { key: "watch" | "read" | "listen" | "write"; label: string }[] = [
   { key: "watch", label: "▶ watching" },
   { key: "read", label: "📖 reading" },
   { key: "listen", label: "🎧 listening" },
+  { key: "write", label: "✍ writing" }, // output (2026-10-11) — absent on older servers
 ];
 
 /** The per-medium table: one column per medium, one row per measure. Rows
@@ -151,13 +152,15 @@ const MEDIA: { key: "watch" | "read" | "listen"; label: string }[] = [
     yet still sees a reading column — the split is the point). */
 function renderMedia(root: HTMLElement, s: Stats): void {
   const m = s.media!;
+  const cols = MEDIA.filter((c) => m.media[c.key]);
+  const col = (k: (typeof MEDIA)[number]["key"]) => m.media[k]!;
   root.appendChild(el("h2", "", "By medium"));
   root.appendChild(el(
     "div", "muted",
     "Words only. What each medium has shown you. Words seen count every sighting your sittings " +
     "played; unique words are the distinct ones. \"First met\" credits the medium a word " +
     "turned up in first; \"became known\" counts the words a mark or confirm made there " +
-    "tipped into known.",
+    "tipped into known. Writing is output — the Journal tab's time and what you wrote there.",
   ));
   const h1 = (n: number) => (n >= 10 ? nf.format(Math.round(n)) : n.toFixed(1));
   const num = (v?: number | null) => (v ? nf.format(Math.round(v)) : "");
@@ -171,6 +174,9 @@ function renderMedia(root: HTMLElement, s: Stats): void {
     { label: "…per hour", get: (x) => num(x.words_per_hour), nonzero: (x) => !!x.words_per_hour },
     { label: "Characters read", get: (x) => num(x.chars_read), nonzero: (x) => !!x.chars_read },
     { label: "…per minute", get: (x) => num(x.chars_per_minute), nonzero: (x) => !!x.chars_per_minute },
+    { label: "Journal entries", get: (x) => num(x.entries), nonzero: (x) => !!x.entries },
+    { label: "…reviewed", get: (x) => num(x.reviewed), nonzero: (x) => !!x.reviewed },
+    { label: "Characters written", get: (x) => num(x.chars_written), nonzero: (x) => !!x.chars_written },
     { label: "Unique words", get: (x) => nf.format(x.unique_words), nonzero: (x) => x.unique_words > 0 },
     { label: "…only here", get: (x) => nf.format(x.only_here), nonzero: (x) => x.only_here > 0 },
     { label: "…known now", get: (x) => nf.format(x.unique_known), nonzero: (x) => x.unique_known > 0 },
@@ -191,22 +197,22 @@ function renderMedia(root: HTMLElement, s: Stats): void {
   const thead = table.createTHead();
   const hr = thead.insertRow();
   hr.appendChild(document.createElement("th"));
-  for (const c of MEDIA) {
+  for (const c of cols) {
     const th = document.createElement("th");
     th.textContent = c.label;
     hr.appendChild(th);
   }
   const tbody = table.createTBody();
   for (const r of rows) {
-    if (!MEDIA.some((c) => r.nonzero(m.media[c.key]))) continue;
+    if (!cols.some((c) => r.nonzero(col(c.key)))) continue;
     const tr = tbody.insertRow();
     const th = document.createElement("th");
     th.textContent = r.label;
     if (r.label.startsWith("…")) th.className = "sub";
     tr.appendChild(th);
-    for (const c of MEDIA) {
+    for (const c of cols) {
       const td = tr.insertCell();
-      const x = m.media[c.key];
+      const x = col(c.key);
       td.textContent = r.nonzero(x) ? r.get(x) : "–";
     }
   }

@@ -17,6 +17,13 @@ import {
 import { flushOutbox } from "./sync";
 import type { JournalEntry } from "./types";
 import { entryPreview, journalView, reviewState } from "./views/journal";
+import { WriteRecorder } from "./viewtime";
+import { getOpenViewSegment, getViewLog } from "./store";
+
+function clock(startIso: string) {
+  let t = new Date(startIso).getTime();
+  return { now: () => new Date(t), advance: (secs: number) => (t += secs * 1000) };
+}
 
 beforeEach(() => {
   localStorage.clear();
@@ -247,5 +254,85 @@ describe("journalView", () => {
     expect(getJournal()).toEqual([]);
     expect(getOutbox()).toEqual([]);
     expect(view.querySelectorAll("details.entry").length).toBe(1);
+  });
+});
+
+describe("WriteRecorder — time on the Journal tab", () => {
+  it("counts every second on screen, typing or not; pauses in the background", () => {
+    const c = clock("2026-10-11T10:00:00Z");
+    const r = new WriteRecorder({ now: c.now });
+    r.start();
+    c.advance(400); // reading the reviews, no touch — counts
+    r.checkpoint();
+    expect(getOpenViewSegment()?.secs).toBeCloseTo(400);
+    c.advance(30);
+    r.pause(); // screen off / another app
+    c.advance(3600); // an hour away counts nothing
+    r.resume();
+    c.advance(70);
+    r.close();
+    const log = getViewLog();
+    expect(log).toHaveLength(1);
+    expect(log[0]).toMatchObject({ kind: "write", episode_id: "journal", title: "Journal",
+      day: "2026-10-11", reached: 0, duration: null });
+    expect(log[0].secs).toBeCloseTo(500);
+    expect(log[0].played).toBeUndefined();
+    expect(getOpenViewSegment()).toBeNull();
+    expect(getOutbox().some((a) => a.kind === "viewtime")).toBe(true);
+  });
+
+  it("a glance under a second is noise; a sitting splits at midnight", () => {
+    const c = clock("2026-10-11T10:00:00Z");
+    const r = new WriteRecorder({ now: c.now });
+    r.start();
+    c.advance(0.5);
+    r.close();
+    expect(getViewLog()).toEqual([]);
+    const late = clock("2026-10-11T23:59:30Z");
+    const r2 = new WriteRecorder({ now: () => new Date(late.now().getTime() - new Date().getTimezoneOffset() * 0) });
+    // use a local-midnight clock: build from local parts
+    const local = (h: number, m: number, s: number) => new Date(2026, 9, 11, h, m, s);
+    let t = local(23, 59, 30).getTime();
+    const r3 = new WriteRecorder({ now: () => new Date(t) });
+    r3.start();
+    t += 20 * 1000;
+    r3.checkpoint(); // 23:59:50 — still the 11th
+    t += 40 * 1000; // 00:00:30 on the 12th
+    r3.checkpoint();
+    r3.close();
+    void r2;
+    const log = getViewLog().sort((a, b) => (a.day < b.day ? -1 : 1));
+    expect(log.map((x) => [x.day, Math.round(x.secs)])).toEqual([["2026-10-11", 20], ["2026-10-12", 40]]);
+  });
+
+  it("the Journal tab records its visit as a write sitting and closes it on the way out", () => {
+    // earlier tests' views are still listening — send them on their way first
+    window.dispatchEvent(new Event("hashchange"));
+    localStorage.clear();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-11T10:00:00Z"));
+    vi.spyOn(api, "getJournal").mockResolvedValue({ entries: [] });
+    const view = journalView();
+    document.body.appendChild(view);
+    vi.advanceTimersByTime(12_000); // two checkpoint ticks
+    expect(getOpenViewSegment()?.kind).toBe("write");
+    expect(getOpenViewSegment()?.secs).toBeGreaterThanOrEqual(10);
+    // the app goes to the background for a while: nothing counts
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    vi.advanceTimersByTime(60_000);
+    Object.defineProperty(document, "hidden", { value: false, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    vi.advanceTimersByTime(3_000);
+    window.dispatchEvent(new Event("hashchange")); // off to another tab
+    const w = getViewLog().filter((s) => s.kind === "write");
+    expect(w).toHaveLength(1);
+    expect(w[0].secs).toBeGreaterThanOrEqual(14);
+    expect(w[0].secs).toBeLessThan(20);
+    expect(getOpenViewSegment()).toBeNull();
+    vi.advanceTimersByTime(10_000); // the ticker is gone
+    expect(getOpenViewSegment()).toBeNull();
+    vi.useRealTimers();
+    view.remove();
   });
 });

@@ -253,6 +253,100 @@ export async function importListenLog(): Promise<{ added: number; open: ViewSegm
   return { added, open: open ?? null };
 }
 
+// --- page time: the Journal tab -----------------------------------------------
+
+/** Persist the open sitting at most this often (accrued seconds). */
+const WRITE_CHECKPOINT_SECS = 5;
+
+export interface WriteRecorderOpts {
+  episodeId?: string; // "journal"
+  title?: string;
+  now?: () => Date;
+}
+
+/** Wall-clock time on a page as one sitting (ViewSegment, kind "write" —
+    output, no episode, no played ranges). Every second the page is on
+    screen with the app in the foreground counts — typing, rereading, going
+    over the reviews alike; there is no idle cutoff, the screen lock is the
+    stop. start() when the page comes on screen, pause()/resume() around the
+    app going to the background, checkpoint() now and then (a process kill
+    keeps what was accrued), close() when leaving. Tidy like the other
+    recorders: under a second is noise, a sitting splits at midnight. */
+export class WriteRecorder {
+  private seg: ViewSegment | null = null;
+  private since: number | null = null; // ms the current run started
+
+  constructor(private readonly opts: WriteRecorderOpts = {}) {}
+
+  private nowMs(): number {
+    return (this.opts.now?.() ?? new Date()).getTime();
+  }
+
+  /** The page is on screen: the clock runs from now. */
+  start(): void {
+    if (this.since == null) this.since = this.nowMs();
+  }
+
+  /** Bank the current run into the sitting and restart the run (if `keep`). */
+  private settle(keep: boolean): void {
+    if (this.since == null) return;
+    const now = this.opts.now?.() ?? new Date();
+    const secs = Math.max(0, (now.getTime() - this.since) / 1000);
+    this.since = keep ? now.getTime() : null;
+    if (secs <= 0) return;
+    if (this.seg && this.seg.day !== dayKey(now)) this.flush(); // midnight: a new day's sitting
+    if (!this.seg) {
+      this.seg = {
+        id: newId(),
+        episode_id: this.opts.episodeId ?? "journal",
+        title: this.opts.title ?? "Journal",
+        kind: "write",
+        day: dayKey(now),
+        start: now.toISOString(),
+        secs: 0,
+        reached: 0,
+        duration: null,
+      };
+    }
+    this.seg.secs += secs;
+  }
+
+  /** Persist what has accrued so far (called on a timer by the page). */
+  checkpoint(): void {
+    this.settle(true);
+    if (this.seg && this.seg.secs >= WRITE_CHECKPOINT_SECS) setOpenViewSegment(this.seg);
+  }
+
+  /** The app left the foreground — stop the clock. */
+  pause(): void {
+    this.settle(false);
+    if (this.seg) setOpenViewSegment(this.seg);
+  }
+
+  resume(): void {
+    this.start();
+  }
+
+  private flush(): void {
+    const seg = this.seg;
+    this.seg = null;
+    setOpenViewSegment(null);
+    if (!seg || seg.secs < 1) return;
+    recordViewSegment({ ...seg, secs: Math.round(seg.secs * 10) / 10 });
+  }
+
+  /** End the sitting: the open run is banked and the segment recorded. */
+  close(): void {
+    this.settle(false);
+    this.flush();
+  }
+
+  /** The in-progress sitting (tests / diagnostics). */
+  get current(): ViewSegment | null {
+    return this.seg;
+  }
+}
+
 // --- aggregation for the Progress tab ----------------------------------------
 
 export interface EpisodeTime {
@@ -280,6 +374,7 @@ export interface DayTime {
   watch: number;
   listen: number;
   read: number; // the manga reader — active, kept apart from watching
+  write: number; // the Journal tab — output, kept apart from all input
   episodes: EpisodeTime[]; // longest first
 }
 
@@ -289,6 +384,7 @@ export interface WeekTime {
   watch: number;
   listen: number;
   read: number;
+  write: number;
   days: DayTime[]; // newest first
 }
 
@@ -299,8 +395,8 @@ export function groupWeeks(segs: ViewSegment[]): WeekTime[] {
   const rows = new Map<string, EpisodeTime>(); // `${day}#${rowKey}` → row
   for (const s of segs) {
     let d = days.get(s.day);
-    if (!d) days.set(s.day, (d = { day: s.day, watch: 0, listen: 0, read: 0, episodes: [] }));
-    d[s.kind === "read" ? "read" : s.kind === "listen" ? "listen" : "watch"] += s.secs;
+    if (!d) days.set(s.day, (d = { day: s.day, watch: 0, listen: 0, read: 0, write: 0, episodes: [] }));
+    d[s.kind === "read" || s.kind === "listen" || s.kind === "write" ? s.kind : "watch"] += s.secs;
     const key = `${s.day}#${rowKey(s)}`;
     let e = rows.get(key);
     if (!e) {
@@ -322,10 +418,11 @@ export function groupWeeks(segs: ViewSegment[]): WeekTime[] {
     d.episodes.sort((a, b) => b.secs - a.secs);
     const start = weekStart(d.day);
     let w = weeks.get(start);
-    if (!w) weeks.set(start, (w = { start, end: addDays(start, 6), watch: 0, listen: 0, read: 0, days: [] }));
+    if (!w) weeks.set(start, (w = { start, end: addDays(start, 6), watch: 0, listen: 0, read: 0, write: 0, days: [] }));
     w.watch += d.watch;
     w.listen += d.listen;
     w.read += d.read;
+    w.write += d.write;
     w.days.push(d);
   }
   const out = [...weeks.values()];
@@ -370,7 +467,7 @@ export function manualSegment(
   return {
     id: newId(),
     episode_id: "manual",
-    title: what.trim() || (kind === "listen" ? "listening outside the app" : kind === "read" ? "reading outside the app" : "watching outside the app"),
+    title: what.trim() || (kind === "listen" ? "listening outside the app" : kind === "read" ? "reading outside the app" : kind === "write" ? "writing outside the app" : "watching outside the app"),
     kind,
     day,
     start: new Date().toISOString(),

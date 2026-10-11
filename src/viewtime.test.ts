@@ -343,6 +343,8 @@ describe("groupWeeks", () => {
       seg({ id: "4", day: "2026-08-30", secs: 1200, episode_id: "ep2", title: "Two",
             reached: 500, duration: 2000 }),
       seg({ id: "5", day: "2026-08-29", secs: 60, episode_id: "ep3", title: "Three" }), // prior week
+      seg({ id: "6", day: "2026-09-02", secs: 240, episode_id: "journal", title: "Journal",
+            kind: "write", reached: 0, duration: null }), // output — its own tally
     ]);
     expect(weeks.map((w) => [w.start, w.end])).toEqual([
       ["2026-08-30", "2026-09-05"],
@@ -352,12 +354,15 @@ describe("groupWeeks", () => {
     expect(cur.watch).toBe(1900);
     expect(cur.listen).toBe(300);
     expect(cur.days.map((d) => d.day)).toEqual(["2026-09-02", "2026-08-30"]);
+    expect(cur.write).toBe(240);
     const day = cur.days[0];
     expect(day.watch).toBe(700);
     expect(day.listen).toBe(300);
+    expect(day.write).toBe(240);
     expect(day.episodes.map((e) => [e.kind, e.secs, e.reached])).toEqual([
       ["watch", 700, 1790],
       ["listen", 300, 900],
+      ["write", 240, 0],
     ]);
     expect(prev.days[0].episodes[0].title).toBe("Three");
   });
@@ -376,10 +381,11 @@ describe("renderViewtime", () => {
     expect(splitLabel(0, 0)).toBe("0m");
     expect(splitLabel(600, 0)).toBe("▶ 10m");
     expect(splitLabel(600, 120)).toBe("▶ 10m · 🎧 2m");
+    expect(splitLabel(600, 0, 0, 300)).toBe("▶ 10m · ✍ 5m");
     expect(dayLabel("2026-09-02", today)).toMatch(/^Today · /);
     expect(dayLabel("2026-09-01", today)).toMatch(/^Yesterday · /);
     expect(dayLabel("2026-08-30", today)).not.toMatch(/Today|Yesterday/);
-    const w = { start: "2026-08-30", end: "2026-09-05", watch: 0, listen: 0, read: 0, days: [] };
+    const w = { start: "2026-08-30", end: "2026-09-05", watch: 0, listen: 0, read: 0, write: 0, days: [] };
     expect(weekLabel(w, today)).toMatch(/Aug 30 – Sep 5/);
     expect(weekLabel({ ...w, start: "2025-12-28", end: "2026-01-03" }, today)).toMatch(/2025/);
   });
@@ -395,7 +401,7 @@ describe("renderViewtime", () => {
     ], today);
     document.body.appendChild(root);
     const tiles = root.querySelectorAll(".stat-tile");
-    expect(tiles.length).toBe(5); // today · week · watched · read · listened
+    expect(tiles.length).toBe(6); // today · week · watched · read · listened · written
     // big number = active watching only; passive sits small underneath, never summed
     expect(tiles[0].querySelector(".num")!.textContent).toBe("25m"); // today: watch
     expect(tiles[0].querySelector(".sub")!.textContent).toBe("🎧 5m passive");

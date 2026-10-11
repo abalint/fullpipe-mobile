@@ -386,6 +386,10 @@ export interface MediumStats {
   chars_read?: number;
   words_per_minute?: number | null;
   chars_per_minute?: number | null;
+  // writing only (the Journal tab — output, no words met)
+  entries?: number; // journal entries
+  chars_written?: number; // their text, whitespace dropped
+  reviewed?: number; // entries /journal has reviewed at their current text
   words_seen: number; // token sightings credited to this medium
   unique_words: number; // distinct words met here
   only_here: number; // …met here and nowhere else
@@ -437,7 +441,7 @@ export interface ReadingPoint {
 }
 
 export interface MediaStats {
-  media: { watch: MediumStats; read: MediumStats; listen: MediumStats };
+  media: { watch: MediumStats; read: MediumStats; listen: MediumStats; write?: MediumStats }; // write absent on older servers
   elsewhere: { list: OffMediumStats; confirm: OffMediumStats; import: OffMediumStats };
   since_days: number;
   reading?: { days: ReadingPoint[]; volumes: ReadingPoint[]; total: ReadingPoint }; // absent on older servers
@@ -552,7 +556,10 @@ export const FOLLOW_OPTIONS: [state: FollowState, label: string][] = [
     they are different kinds of exposure. */
 /** watch = the player (active) · listen = background audio (passive) ·
     read = the manga reader (active, tallied on its own). */
-export type ViewKind = "watch" | "listen" | "read";
+/** watch = the player · listen = the background service · read = the manga
+    reader · write = the Journal tab (2026-10-11: output time, wall-clock on
+    the page while the tab is on screen, no episode, credits nothing). */
+export type ViewKind = "watch" | "listen" | "read" | "write";
 
 /** Where a sitting came from: recorded by the app (absent = app), typed in
     by hand on the Progress tab, or imported from the pre-app spreadsheet
