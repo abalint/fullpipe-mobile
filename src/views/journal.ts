@@ -8,8 +8,9 @@
 // review onto the server's row; GET /journal brings it here and the open
 // row shows it under the text: the entry as a native would say it to a
 // friend, then plain-English notes on what changed. A ✓ on the closed row
-// marks a reviewed entry; editing it again greys the ✓ and labels the
-// review "for an earlier draft" until the next /journal run.
+// marks a reviewed entry — for good: one review per entry, the user
+// rewrites once after reading it and is done, so once the text differs the
+// block just says the review was "on your first draft".
 //
 // Time on this tab is recorded as a `write` sitting (viewtime.ts
 // WriteRecorder — output, shown apart from watching / reading / listening
@@ -54,10 +55,11 @@ export function entryPreview(text: string): string {
   return text.split("\n").map((l) => l.trim()).find((l) => l) ?? "";
 }
 
-/** Is the entry's review written for the text it has now? */
-export function reviewState(e: JournalEntry): "none" | "current" | "stale" {
+/** none = not reviewed yet · current = the review is for this very text ·
+    rewritten = the entry was edited after its (one and only) review. */
+export function reviewState(e: JournalEntry): "none" | "current" | "rewritten" {
   if (!e.review_text) return "none";
-  return e.reviewed_text === e.text ? "current" : "stale";
+  return e.reviewed_text === e.text ? "current" : "rewritten";
 }
 
 /** The review block under the text (or nothing, when the entry has none). */
@@ -65,13 +67,12 @@ export function renderReview(box: HTMLElement, e: JournalEntry): void {
   box.textContent = "";
   const state = reviewState(e);
   box.hidden = state === "none";
-  box.classList.toggle("stale", state === "stale");
   if (state === "none") return;
   const head = el("div", "review-head");
   head.appendChild(el("span", "", "Said to a friend"));
   head.appendChild(
     el("span", "review-when",
-      state === "stale" ? "for an earlier draft" : e.reviewed_at ? entryDate(e.reviewed_at) : ""),
+      state === "rewritten" ? "on your first draft" : e.reviewed_at ? entryDate(e.reviewed_at) : ""),
   );
   box.appendChild(head);
   box.appendChild(el("div", "review-text", e.review_text ?? ""));
@@ -113,8 +114,7 @@ function entryRow(entry: JournalEntry | null, onFiled: () => void): HTMLElement 
 
   const paintReview = () => {
     const state = current ? reviewState(current) : "none";
-    mark.textContent = state === "none" ? "" : "✓";
-    mark.classList.toggle("stale", state === "stale");
+    mark.textContent = state === "none" ? "" : "✓"; // reviewed — for good
     if (current) renderReview(review, current);
     else review.hidden = true;
   };
@@ -135,7 +135,7 @@ function entryRow(entry: JournalEntry | null, onFiled: () => void): HTMLElement 
     }
     saveJournalEntry(current);
     preview.textContent = entryPreview(text);
-    paintReview(); // an edit after a review: the ✓ greys, the block says so
+    paintReview(); // an edit after the review: the block now says "on your first draft"
     flushSoon();
   };
 

@@ -90,7 +90,7 @@ describe("journal store", () => {
     const a = getJournal()[0];
     expect(a.text).toBe("edited"); // ours kept
     expect(a.review_text).toBe("元のまま");
-    expect(reviewState(a)).toBe("stale"); // reviewed an earlier draft
+    expect(reviewState(a)).toBe("rewritten"); // edited after its one review
     // the same server copy again changes nothing
     expect(mergeJournal([{ ...a, text: "original", updated_at: "2026-10-11T09:00:00.000Z" }])).toBe(0);
     // a later review lands even when the text is unchanged on both sides
@@ -221,23 +221,22 @@ describe("journalView", () => {
     const reviewed = rows[1];
     const plain = rows[2];
     expect(reviewed.querySelector(".entry-mark")!.textContent).toBe("✓");
-    expect(reviewed.querySelector(".entry-mark")!.classList.contains("stale")).toBe(false);
     expect(plain.querySelector(".entry-mark")!.textContent).toBe("");
     expect((plain.querySelector(".entry-review") as HTMLElement).hidden).toBe(true);
     const box = reviewed.querySelector(".entry-review") as HTMLElement;
     expect(box.hidden).toBe(false);
     expect(box.querySelector(".review-text")!.textContent).toBe("今日雨だね。");
     expect(box.querySelector(".review-notes")!.textContent).toBe("- は dropped");
-    expect(box.querySelector(".review-when")!.textContent).not.toBe("for an earlier draft");
+    expect(box.querySelector(".review-when")!.textContent).not.toBe("on your first draft");
 
-    // editing the entry after the review: ✓ greys, block says it's for an earlier draft
+    // the user's rewrite after reading the review: the ✓ stays (reviewed is
+    // for good), the block says which draft it was for
     const ta = reviewed.querySelector("textarea")!;
     ta.value = "今日は雨。寒い。";
     ta.dispatchEvent(new Event("input"));
     vi.advanceTimersByTime(700);
-    expect(reviewed.querySelector(".entry-mark")!.classList.contains("stale")).toBe(true);
-    expect(box.classList.contains("stale")).toBe(true);
-    expect(box.querySelector(".review-when")!.textContent).toBe("for an earlier draft");
+    expect(reviewed.querySelector(".entry-mark")!.textContent).toBe("✓");
+    expect(box.querySelector(".review-when")!.textContent).toBe("on your first draft");
     expect(getJournal().find((e) => e.id === "r")!.review_text).toBe("今日雨だね。"); // kept locally
     vi.useRealTimers();
     view.remove();
