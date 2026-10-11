@@ -44,7 +44,7 @@ nav {
 }
 nav a {
   flex: 1; text-align: center; padding: 12px 0; color: var(--muted);
-  text-decoration: none; font-size: .9rem;
+  text-decoration: none; font-size: .85rem; /* six tabs since the Journal */
 }
 nav a.active { color: var(--accent); font-weight: 600; }
 
@@ -403,6 +403,43 @@ details.week-more > summary { color: var(--muted); font-size: .85rem; cursor: po
 .ep-src { color: var(--muted); font-size: .74rem; }
 .ep-del { border: none; background: none; color: var(--muted); padding: 0 4px;
           font-size: .9rem; line-height: 1; }
+/* journal (journal.ts): one collapsible row per entry, newest first; the
+   top row is the new entry — the same closed look, an empty box when open */
+.entries { margin-top: 10px; }
+details.entry { background: var(--card); border-radius: 12px; margin-bottom: 8px; }
+details.entry > summary {
+  display: flex; align-items: baseline; gap: 10px; padding: 10px 14px;
+  cursor: pointer; list-style: none; font-size: .9rem; min-width: 0;
+}
+details.entry > summary::-webkit-details-marker { display: none; }
+details.entry > summary::before { content: "▸"; color: var(--muted); flex: none; }
+details.entry[open] > summary::before { content: "▾"; }
+.entry-date { flex: none; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+details.entry.new > .entry-date, details.entry.new .entry-date { color: var(--accent); }
+.entry-preview { flex: 1; min-width: 0; color: var(--muted); font-size: .85rem;
+                 overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+details.entry[open] .entry-preview { visibility: hidden; }
+.entry-body { padding: 0 14px 12px; border-top: 1px solid var(--border); }
+textarea.entry-text {
+  font: inherit; line-height: 1.7; width: 100%; margin-top: 10px; padding: 10px 12px;
+  border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--fg);
+  resize: none; overflow: hidden; display: block;
+}
+.entry-mark { flex: none; color: var(--accent); font-size: .85rem; }
+.entry-mark.stale { color: var(--muted); }
+details.entry[open] .entry-mark { visibility: hidden; }
+/* /journal's review under the text: the entry as a friend would say it, then notes */
+.entry-review { margin-top: 10px; padding: 10px 12px; border-radius: 10px;
+                background: var(--bg); border: 1px dashed var(--border); }
+.review-head { display: flex; justify-content: space-between; gap: 10px; font-size: .8rem;
+               color: var(--accent); font-weight: 600; margin-bottom: 6px; }
+.review-when { color: var(--muted); font-weight: 400; }
+.entry-review.stale .review-head { color: var(--muted); }
+.review-text { white-space: pre-wrap; line-height: 1.7; }
+.review-notes { white-space: pre-wrap; margin-top: 8px; padding-top: 8px; font-size: .85rem;
+                line-height: 1.5; color: var(--muted); border-top: 1px solid var(--border); }
+.entry-actions { display: flex; justify-content: flex-end; margin-top: 8px; }
+
 /* weekly goal card: target · done/left · pace over the open days */
 .goal { background: var(--card); border-radius: 12px; padding: 12px 14px; margin-top: 10px; }
 .goal-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px;

@@ -1,5 +1,5 @@
 // App shell: hash router + bottom nav. Tabs: queue / listen / read (pages +
-// manga) / progress / settings; player, page and manga routes carry an episode id.
+// manga) / journal / progress / settings; player, page and manga routes carry an episode id.
 
 import "./style.css";
 import { queueView } from "./views/queue";
@@ -10,6 +10,7 @@ import { mangaReaderView } from "./views/manga-reader";
 import { playerView } from "./views/player";
 import { settingsView } from "./views/settings";
 import { statsView } from "./views/stats";
+import { journalView } from "./views/journal";
 import { confirmView } from "./views/confirm";
 import { wordListView } from "./views/wordlist";
 import { flushOutbox, installAutoFlush } from "./sync";
@@ -47,6 +48,7 @@ function route(): void {
   else if (view === "pages") node = pagesView();
   else if (view === "listen") node = passiveView();
   else if (view === "progress") node = statsView();
+  else if (view === "journal") node = journalView();
   else if (view === "confirm") node = confirmView();
   else if (view === "list" && (arg === "interest" || arg === "should_know"))
     node = wordListView(arg);

@@ -43,6 +43,10 @@ function send(action: OutboxAction): Promise<unknown> {
       return api.postViewtime(action.segment);
     case "viewtime_delete":
       return api.deleteViewtime(action.segment_id);
+    case "journal":
+      return api.postJournal(action.entry);
+    case "journal_delete":
+      return api.deleteJournal(action.entry_id);
   }
 }
 

@@ -21,6 +21,7 @@ import type {
   TapMark,
   TranscriptDoc,
   ViewSegment,
+  JournalEntry,
 } from "./types";
 import { getSettings } from "./store";
 import type { AmbienceCatalog } from "./ambience";
@@ -172,6 +173,16 @@ export const api = {
   // drop one sitting (a hand-typed entry removed on the phone); idempotent
   deleteViewtime: (id: string) =>
     request<{ id: string; deleted: boolean }>(`/viewtime/${encodeURIComponent(id)}`,
+      { method: "DELETE" }),
+  // journal (Journal tab): one entry per POST, an upsert on the client id
+  // (autosave re-sends the same id with more text); GET hands the whole
+  // journal back so a reinstalled app can rebuild its local copy
+  postJournal: ({ id, text, created_at, updated_at }: JournalEntry) =>
+    request<{ id: string; updated: boolean }>(
+      "/journal", { method: "POST", body: JSON.stringify({ id, text, created_at, updated_at }) }),
+  getJournal: () => request<{ entries: JournalEntry[] }>("/journal"),
+  deleteJournal: (id: string) =>
+    request<{ id: string; deleted: boolean }>(`/journal/${encodeURIComponent(id)}`,
       { method: "DELETE" }),
   // media/artifact URLs carry the token as ?t= too: Filesystem.downloadFile
   // can't always send headers (server media_auth accepts either;

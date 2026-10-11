@@ -565,6 +565,25 @@ export type ViewSource = "app" | "manual" | "import";
     against `duration` says whether the episode was finished. `day` is the
     device-local calendar day the time belongs to; a session that crosses
     midnight is split. Client-minted `id` makes the server POST replay-safe. */
+/** One Journal-tab entry: free text, nothing else. Client-minted id;
+    `updated_at` decides who wins when the phone and the server disagree
+    (the phone autosaves while typing, so the same id is sent many times). */
+export interface JournalEntry {
+  id: string;
+  text: string;
+  created_at: string; // ISO, first keystroke
+  updated_at: string; // ISO, last edit
+  // /journal's review, written on the Mac and read back through GET
+  // /journal: the entry as a native would say it to a friend, plus notes.
+  // `reviewed_text` is the text the review was written for — while it
+  // equals `text` the review is current; after an edit it is shown as
+  // "for an earlier draft" until /journal runs again.
+  review_text?: string | null;
+  review_notes?: string | null;
+  reviewed_at?: string | null;
+  reviewed_text?: string | null;
+}
+
 export interface ViewSegment {
   id: string;
   episode_id: string;
@@ -611,4 +630,6 @@ export type OutboxAction =
   | { id: string; kind: "enqueue"; source: string }
   | { id: string; kind: "passive"; episode_id: string; passive: boolean }
   | { id: string; kind: "viewtime"; segment: ViewSegment }
-  | { id: string; kind: "viewtime_delete"; segment_id: string };
+  | { id: string; kind: "viewtime_delete"; segment_id: string }
+  | { id: string; kind: "journal"; entry: JournalEntry }
+  | { id: string; kind: "journal_delete"; entry_id: string };

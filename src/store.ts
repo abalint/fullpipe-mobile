@@ -25,6 +25,7 @@ import type {
   LookupList,
   EncounterMode,
   ViewSegment,
+  JournalEntry,
 } from "./types";
 
 export interface Settings {
@@ -50,6 +51,8 @@ const K = {
   viewopen: "fp.viewlog.open",
   viewdeleted: "fp.viewlog.deleted",
   viewgoal: "fp.viewgoal",
+  journal: "fp.journal",
+  journaldeleted: "fp.journal.deleted",
 };
 
 function read<T>(key: string, fallback: T): T {
@@ -282,6 +285,7 @@ export function actionEpisode(a: OutboxAction): string {
   if (a.kind === "series_rating") return "";
   if (a.kind === "viewtime") return a.segment.episode_id;
   if (a.kind === "viewtime_delete") return "";
+  if (a.kind === "journal" || a.kind === "journal_delete") return "";
   return a.episode_id;
 }
 
@@ -452,6 +456,8 @@ export function outboxSummary(): string {
     passive: ["shelve", "shelves"],
     viewtime: ["time entry", "time entries"],
     viewtime_delete: ["time removal", "time removals"],
+    journal: ["journal entry", "journal entries"],
+    journal_delete: ["journal removal", "journal removals"],
   };
   return [...counts]
     .map(([k, n]) => `${n} ${label[k][n > 1 ? 1 : 0]}`)
@@ -546,6 +552,100 @@ export function requeueViewSegments(serverIds: ReadonlySet<string>): number {
   for (const seg of getViewLog()) {
     if (serverIds.has(seg.id) || pending.has(seg.id)) continue;
     pushAction({ id: newId(), kind: "viewtime", segment: seg });
+    n++;
+  }
+  return n;
+}
+
+// ---- journal (Journal tab) ------------------------------------------------------
+// Free-text entries, phone-local for instant display; every save also rides
+// the outbox to POST /journal (an upsert on the id) so the ledger db holds
+// the copy that gets backed up. Newest first.
+
+export function getJournal(): JournalEntry[] {
+  return read<JournalEntry[]>(K.journal, []).sort((a, b) =>
+    b.created_at < a.created_at ? -1 : b.created_at > a.created_at ? 1 : 0,
+  );
+}
+
+/** Insert or replace one entry and queue it for the server. An unsent save
+    of the same entry is withdrawn first — the autosave fires on every
+    pause in typing, and only the latest text matters. */
+export function saveJournalEntry(entry: JournalEntry): void {
+  const log = getJournal().filter((e) => e.id !== entry.id);
+  write(K.journal, [...log, entry]);
+  write(
+    K.outbox,
+    getOutbox().filter((a) => !(a.kind === "journal" && a.entry.id === entry.id)),
+  );
+  pushAction({ id: newId(), kind: "journal", entry });
+}
+
+/** Ids of entries removed on this phone — tombstones, so a server copy that
+    hasn't caught up yet doesn't resurrect them on the next merge. */
+export function deletedJournalIds(): string[] {
+  return read<string[]>(K.journaldeleted, []);
+}
+
+/** Remove an entry: drop it locally, withdraw any unsent save, tombstone
+    the id, queue the server delete. Returns whether it existed. */
+export function deleteJournalEntry(id: string): boolean {
+  const log = getJournal();
+  if (!log.some((e) => e.id === id)) return false;
+  write(K.journal, log.filter((e) => e.id !== id));
+  write(K.journaldeleted, [...new Set([...deletedJournalIds(), id])]);
+  write(
+    K.outbox,
+    getOutbox().filter((a) => !(a.kind === "journal" && a.entry.id === id)),
+  );
+  pushAction({ id: newId(), kind: "journal_delete", entry_id: id });
+  return true;
+}
+
+const REVIEW_KEYS = ["review_text", "review_notes", "reviewed_at", "reviewed_text"] as const;
+
+/** Fold in the server's copy (GET /journal — reinstall backfill): an entry
+    we don't have is added, one the server has a newer `updated_at` for is
+    replaced; tombstoned ids stay gone, and a local entry with an edit still
+    waiting in the outbox is always newer than the server, so it keeps.
+    The review is the server's to give (only /journal on the Mac writes
+    it), so a newer `reviewed_at` always comes across, whichever side has
+    the newer text. No outbox: these came *from* the server. Returns how
+    many changed. */
+export function mergeJournal(entries: JournalEntry[]): number {
+  const log = getJournal();
+  const gone = new Set(deletedJournalIds());
+  const byId = new Map(log.map((e) => [e.id, e]));
+  let n = 0;
+  for (const e of entries) {
+    if (gone.has(e.id)) continue;
+    const have = byId.get(e.id);
+    if (!have || have.updated_at < e.updated_at) {
+      // server text wins; keep our review if ours is somehow the newer one
+      const review = have && (have.reviewed_at ?? "") > (e.reviewed_at ?? "") ? have : e;
+      byId.set(e.id, { ...e, ...Object.fromEntries(REVIEW_KEYS.map((k) => [k, review[k] ?? null])) });
+      n++;
+    } else if ((e.reviewed_at ?? "") > (have.reviewed_at ?? "")) {
+      byId.set(e.id, { ...have, ...Object.fromEntries(REVIEW_KEYS.map((k) => [k, e[k] ?? null])) });
+      n++;
+    }
+  }
+  if (n) write(K.journal, [...byId.values()]);
+  return n;
+}
+
+/** Re-queue entries the server turned out not to hold (GET /journal listed
+    `serverIds`) and that aren't already waiting in the outbox — a save
+    dropped as a permanent rejection gets a second chance instead of staying
+    phone-only forever. Returns how many were re-queued. */
+export function requeueJournal(serverIds: ReadonlySet<string>): number {
+  const pending = new Set(
+    getOutbox().flatMap((a) => (a.kind === "journal" ? [a.entry.id] : [])),
+  );
+  let n = 0;
+  for (const e of getJournal()) {
+    if (serverIds.has(e.id) || pending.has(e.id)) continue;
+    pushAction({ id: newId(), kind: "journal", entry: e });
     n++;
   }
   return n;
