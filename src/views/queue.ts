@@ -659,8 +659,12 @@ export async function removeJob(job: Job, reload: () => void, offline = false): 
   try {
     await api.deleteJob(job.episode_id);
   } catch (e) {
-    alert(`delete failed: ${(e as Error).message}`);
-    return;
+    // 404 = the server already dropped this row (an earlier delete whose
+    // answer never made it back here) — the job is done; finish the local side.
+    if (!(e instanceof ApiError && e.status === 404)) {
+      alert(`delete failed: ${(e as Error).message}`);
+      return;
+    }
   }
   const ep = job.episode_id;
   await deleteVideo(ep).catch(() => {}); // may never have been downloaded
