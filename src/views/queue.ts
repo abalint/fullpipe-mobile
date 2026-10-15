@@ -37,6 +37,7 @@ import {
   bindDownloadButton,
   downloadError,
   downloadStatus,
+  onDownloadChange,
   startDownload,
   watchDownloads,
 } from "../downloads";
@@ -78,14 +79,28 @@ export function backlogSeconds(jobs: Job[], finished?: ReadonlySet<string>): num
     .reduce((sum, j) => sum + (j.duration ?? 0), 0);
 }
 
-/** Rows the "⬇ all videos" sweep should fetch: episodes whose Stage-1 video may
-    be staged on the server and isn't already on the phone. Page jobs are
-    excluded the same way the list itself excludes them — a page has no video
-    artifact, so asking for one 404s and lands in the failure alert. */
+/** Rows the "⬇ all videos" sweep should fetch: standalone episodes whose
+    Stage-1 video may be staged on the server and isn't already on the phone.
+    Page jobs are excluded the same way the list itself excludes them — a page
+    has no video artifact, so asking for one 404s and lands in the failure
+    alert. Series episodes are excluded too (2026-10-15): a box set is fetched
+    from its own header's "⬇ series" button (pendingSeriesDownloads), so the
+    top sweep never pulls twelve episodes of a show you only queued to browse. */
 export function pendingVideoDownloads(jobs: Job[]): Job[] {
   return jobs.filter(
-    (j) => j.kind !== "page" && j.kind !== "manga" && HAS_VIDEO.includes(j.state) && !getVideoRecord(j.episode_id),
+    (j) =>
+      j.kind !== "page" &&
+      j.kind !== "manga" &&
+      !isSeries(j) &&
+      HAS_VIDEO.includes(j.state) &&
+      !getVideoRecord(j.episode_id),
   );
+}
+
+/** Episodes of one series the header's "⬇ series" button should fetch: the
+    same staged-and-not-on-phone rule as the top sweep, narrowed to the set. */
+export function pendingSeriesDownloads(g: SeriesGroup): Job[] {
+  return g.episodes.filter((j) => HAS_VIDEO.includes(j.state) && !getVideoRecord(j.episode_id));
 }
 
 /** Seconds → hh:mm:ss for the unwatched-backlog readout. */
@@ -770,6 +785,33 @@ export function seriesBlock(
         bindDownloadButton(dl, { ep: next.episode_id, title: next.title, idle: `⬇ ${label}` }),
       );
     }
+  }
+  // fetch the whole set in one tap (2026-10-15): every staged episode not yet
+  // on the phone goes to the background queue. The top "⬇ all videos" sweep
+  // leaves series alone, so this is the only way to bulk-download a show.
+  // Hidden offline (nothing to fetch) and once the set is fully on the phone.
+  const pendingAll = pendingSeriesDownloads(g);
+  if (!offline && pendingAll.length) {
+    const dlAll = el("button", "small series-dl") as HTMLButtonElement;
+    const paint = () => {
+      const n = pendingAll.filter((j) => downloadStatus(j.episode_id)).length;
+      dlAll.disabled = n > 0;
+      dlAll.textContent = n > 0 ? `⬇ ${n} downloading` : `⬇ series (${pendingAll.length})`;
+    };
+    paint();
+    dlAll.addEventListener("click", (e) => {
+      e.stopPropagation();
+      for (const j of pendingAll) if (!downloadStatus(j.episode_id)) void startDownload(j.episode_id, j.title);
+      paint();
+    });
+    // repaint in place while its episodes drain; a settled download rebuilds
+    // the list (queueView's watchDownloads), which drops this block and its
+    // listener on the next change
+    const off = onDownloadChange(() => {
+      if (!block.isConnected) return off();
+      paint();
+    });
+    head.appendChild(dlAll);
   }
   // the whole set's thumbs verdict (every episode row carries it; take the
   // first) — the only rating a series gets (2026-09-20)

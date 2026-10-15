@@ -38,7 +38,7 @@ import {
 } from "./store";
 import { flushOutbox } from "./sync";
 import { api, ApiError } from "./api";
-import { backlogSeconds, hms, jobRow, pendingVideoDownloads, seriesBlock, seriesSection, sortJobs, starBar, thumbsBlock }
+import { backlogSeconds, hms, jobRow, pendingSeriesDownloads, pendingVideoDownloads, seriesBlock, seriesSection, sortJobs, starBar, thumbsBlock }
   from "./views/queue";
 import { groupSeries } from "./series";
 import { statsView } from "./views/stats";
@@ -691,6 +691,10 @@ describe("pendingVideoDownloads", () => {
   it("skips page jobs — they have no video and the fetch 404s", () => {
     expect(ids([job("a", {}), job("page_5ch_newsplus_1", { kind: "page" })])).toEqual(["a"]);
   });
+
+  it("leaves series episodes to their own header button", () => {
+    expect(ids([job("a", {}), job("ser_hotspot_e01", { series: "hotspot", ep_no: 1 })])).toEqual(["a"]);
+  });
 });
 
 describe("jobRow video actions", () => {
@@ -775,6 +779,21 @@ describe("seriesBlock (series.ts grouping on the queue)", () => {
     const g = groupSeries([ep(1), ep(2)]).series[0];
     const block = seriesBlock(g, () => {}, undefined, false);
     expect(block.querySelector(".series-head button")!.textContent).toBe("⬇ EP01");
+  });
+  it("offers a whole-series download counting the episodes not on the phone", () => {
+    localStorage.setItem("fp.video.ser_hotspot_e01", JSON.stringify({ path: "v", size: 1, at: "" }));
+    const g = groupSeries([ep(1), ep(2), ep(3), ep(4, "watched")]).series[0];
+    expect(pendingSeriesDownloads(g).map((j) => j.episode_id)).toEqual(["ser_hotspot_e02", "ser_hotspot_e03"]);
+    const block = seriesBlock(g, () => {}, undefined, false);
+    const btn = block.querySelector<HTMLButtonElement>(".series-head button.series-dl")!;
+    expect(btn.textContent).toBe("⬇ series (2)");
+  });
+  it("hides the whole-series download offline and once everything is on the phone", () => {
+    const g = groupSeries([ep(1), ep(2)]).series[0];
+    expect(seriesBlock(g, () => {}, undefined, true).querySelector(".series-dl")).toBeNull();
+    for (const n of [1, 2])
+      localStorage.setItem(`fp.video.ser_hotspot_e0${n}`, JSON.stringify({ path: "v", size: 1, at: "" }));
+    expect(seriesBlock(g, () => {}, undefined, false).querySelector(".series-dl")).toBeNull();
   });
   it("honours the phone's own finished evidence a /jobs fetch ahead of the server", () => {
     // EP02 was just played to the end; the server row still says "staged"
