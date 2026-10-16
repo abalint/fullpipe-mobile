@@ -748,6 +748,18 @@ button.more { display: block; margin: 12px auto 24px; }
 .series-shelf.collapsed > .series-body { display: none; }
 .series-shelf > .series-body { padding-left: 8px; }
 .series-shelf .series { margin: 6px 0 4px; }
+/* the whole-set action strip (2026-10-16): fetch / remove every episode, the
+   first thing under a series header, above the first episode row */
+.series-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+                  padding: 2px 2px 6px; }
+/* seasons (ep_no ≥ 100): one fold per season inside the series, only the
+   season being watched open by default; its header carries the season's
+   own fetch / remove buttons */
+.season { margin: 2px 0 4px; }
+.season > .series-head { padding: 4px 2px; }
+.season > .series-head .series-title { font-weight: 500; font-size: .95rem; opacity: .85; }
+.season.collapsed > .series-body { display: none; }
+.season > .series-body { padding-left: 6px; }
 .chip.ep { margin-right: 6px; background: color-mix(in srgb, var(--accent) 18%, transparent);
            color: var(--accent); font-variant-numeric: tabular-nums; }
 .field.check { flex-direction: row; align-items: center; gap: 10px; }

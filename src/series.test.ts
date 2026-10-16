@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { epLabel, finishedEpisodes, groupSeries, isDone, nextEpisode, nextThumb, nextToWatch, thumbLabel } from "./series";
+import { currentSeason, epLabel, finishedEpisodes, groupSeries, isDone, nextEpisode, nextThumb, nextToWatch, seasonOf, seasonsOf, thumbLabel } from "./series";
 import type { Job, ViewSegment } from "./types";
 // @ts-ignore — node types aren't in this tsconfig; the test runs under node anyway
 import { readFileSync } from "node:fs";
@@ -133,5 +133,32 @@ describe("nextThumb (whole-series thumbs)", () => {
     expect(thumbLabel(2)).toBe("👍👍");
     expect(thumbLabel(-1)).toBe("👎");
     expect(thumbLabel(null)).toBe("");
+  });
+});
+
+describe("seasons (ep_no ≥ 100 = season × 100 + episode)", () => {
+  const sep = (n: number, extra: Partial<Job> = {}) =>
+    job(`ser_hotspot_e${n}`, { series: "hotspot", series_title: "Hot Spot", ep_no: n, ...extra });
+  it("reads the season off the playlist order", () => {
+    expect(seasonOf(ep(3))).toBeNull();
+    expect(seasonOf(sep(203))).toBe(2);
+  });
+  it("splits a seasoned show per season in order; an unseasoned one is a single unlabelled group", () => {
+    const g = groupSeries([sep(201), sep(102), sep(101), sep(301)]).series[0];
+    const seasons = seasonsOf(g);
+    expect(seasons.map((s) => [s.season, s.label, s.episodes.map((j) => j.ep_no)])).toEqual([
+      [1, "Season 1", [101, 102]], [2, "Season 2", [201]], [3, "Season 3", [301]],
+    ]);
+    const plain = seasonsOf(groupSeries([ep(2), ep(1)]).series[0]);
+    expect(plain).toHaveLength(1);
+    expect(plain[0].season).toBeNull();
+    expect(plain[0].label).toBe("");
+  });
+  it("the current season holds the next episode to watch; a finished show rests on its last", () => {
+    const g = groupSeries([sep(101, { state: "watched" }), sep(102), sep(201)]).series[0];
+    expect(currentSeason(g)).toBe(1);
+    expect(currentSeason(g, new Set(["ser_hotspot_e102"]))).toBe(2);
+    expect(currentSeason(g, new Set(["ser_hotspot_e102", "ser_hotspot_e201"]))).toBe(2);
+    expect(currentSeason(groupSeries([ep(1)]).series[0])).toBeNull();
   });
 });

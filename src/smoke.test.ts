@@ -769,7 +769,7 @@ describe("seriesBlock (series.ts grouping on the queue)", () => {
     expect(head.textContent).toContain("1/3 watched");
     expect(head.textContent).toContain("1 on phone");
     // EP02 is the next unwatched and is downloaded → a play link
-    const play = head.querySelector<HTMLAnchorElement>("a.btn")!;
+    const play = block.querySelector<HTMLAnchorElement>(".series-actions a.btn")!;
     expect(play.textContent).toBe("▶ EP02");
     expect(play.getAttribute("href")).toBe("#/player/ser_hotspot_e02");
     const chips = [...block.querySelectorAll(".series-body .chip.ep")].map((c) => c.textContent);
@@ -778,15 +778,23 @@ describe("seriesBlock (series.ts grouping on the queue)", () => {
   it("offers a download when the next episode is not on the phone", () => {
     const g = groupSeries([ep(1), ep(2)]).series[0];
     const block = seriesBlock(g, () => {}, undefined, false);
-    expect(block.querySelector(".series-head button")!.textContent).toBe("⬇ EP01");
+    expect(block.querySelector(".series-head button:not(.thumb)")).toBeNull();
+    expect(block.querySelector(".series-actions button")!.textContent).toBe("⬇ EP01");
   });
-  it("offers a whole-series download counting the episodes not on the phone", () => {
+  it("offers a whole-series download above the first episode, watched episodes included", () => {
     localStorage.setItem("fp.video.ser_hotspot_e01", JSON.stringify({ path: "v", size: 1, at: "" }));
     const g = groupSeries([ep(1), ep(2), ep(3), ep(4, "watched")]).series[0];
-    expect(pendingSeriesDownloads(g).map((j) => j.episode_id)).toEqual(["ser_hotspot_e02", "ser_hotspot_e03"]);
+    // a watched episode off the phone is fetched too — a box set is pulled to
+    // be (re)watched as a whole (2026-10-16)
+    expect(pendingSeriesDownloads(g).map((j) => j.episode_id))
+      .toEqual(["ser_hotspot_e02", "ser_hotspot_e03", "ser_hotspot_e04"]);
     const block = seriesBlock(g, () => {}, undefined, false);
-    const btn = block.querySelector<HTMLButtonElement>(".series-head button.series-dl")!;
-    expect(btn.textContent).toBe("⬇ series (2)");
+    // not on the header any more: the first thing in the body, over EP01
+    expect(block.querySelector(".series-head .series-dl")).toBeNull();
+    const strip = block.querySelector(":scope > .series-body > :first-child")!;
+    expect(strip.classList.contains("series-actions")).toBe(true);
+    expect(strip.querySelector<HTMLButtonElement>("button.series-dl")!.textContent).toBe("⬇ series (3)");
+    expect(strip.nextElementSibling!.querySelector(".chip.ep")!.textContent).toBe("EP01");
   });
   it("hides the whole-series download offline and once everything is on the phone", () => {
     const g = groupSeries([ep(1), ep(2)]).series[0];
@@ -795,13 +803,68 @@ describe("seriesBlock (series.ts grouping on the queue)", () => {
       localStorage.setItem(`fp.video.ser_hotspot_e0${n}`, JSON.stringify({ path: "v", size: 1, at: "" }));
     expect(seriesBlock(g, () => {}, undefined, false).querySelector(".series-dl")).toBeNull();
   });
+  it("offers to remove every downloaded episode from the phone, and only then", async () => {
+    const g = groupSeries([ep(1), ep(2), ep(3, "watched")]).series[0];
+    expect(seriesBlock(g, () => {}).querySelector(".series-rm")).toBeNull();
+    for (const n of [1, 3])
+      localStorage.setItem(`fp.video.ser_hotspot_e0${n}`, JSON.stringify({ path: "v", size: 1, at: "" }));
+    let reloaded = 0;
+    // works offline too — nothing on the server is touched
+    const block = seriesBlock(g, () => reloaded++, undefined, true);
+    const rm = block.querySelector<HTMLButtonElement>(".series-actions button.series-rm")!;
+    expect(rm.textContent).toBe("🗑 series (2)");
+    vi.stubGlobal("confirm", () => false);
+    rm.click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(localStorage.getItem("fp.video.ser_hotspot_e01")).not.toBeNull();
+    expect(reloaded).toBe(0);
+    vi.stubGlobal("confirm", () => true);
+    rm.click();
+    await vi.waitFor(() => expect(reloaded).toBe(1));
+    expect(localStorage.getItem("fp.video.ser_hotspot_e01")).toBeNull();
+    expect(localStorage.getItem("fp.video.ser_hotspot_e03")).toBeNull();
+    vi.unstubAllGlobals();
+  });
+  it("folds a seasoned show per season, only the season being watched open", () => {
+    const sep = (n: number, state: Job["state"] = "staged"): Job =>
+      ({ ...ep(1, state), episode_id: `ser_hotspot_e${n}`, source: `series://hotspot/${n}`, ep_no: n }) as Job;
+    // S1 all watched, S2 in progress, S3 untouched; S2E01 is on the phone
+    localStorage.setItem("fp.video.ser_hotspot_e201", JSON.stringify({ path: "v", size: 1, at: "" }));
+    const g = groupSeries([
+      sep(101, "watched"), sep(102, "watched"), sep(201, "watched"), sep(202), sep(301), sep(302),
+    ]).series[0];
+    const block = seriesBlock(g, () => {}, undefined, false);
+    expect(block.querySelector(".series-actions button")!.textContent).toBe("⬇ S2E02");
+    const seasons = [...block.querySelectorAll(":scope > .series-body > .season")];
+    expect(seasons.map((s) => s.querySelector(".series-title")!.textContent)).toEqual([
+      "Season 1", "Season 2", "Season 3",
+    ]);
+    expect(seasons.map((s) => s.classList.contains("collapsed"))).toEqual([true, false, true]);
+    expect([...seasons[1].querySelectorAll(".series-head > .muted")].at(-1)!.textContent)
+      .toBe("1/2 watched · 1 on phone");
+    // each season fetches / removes its own episodes; the strip does the set
+    expect(seasons[0].querySelector(".series-head .series-dl")!.textContent).toBe("⬇ S1 (2)");
+    expect(seasons[1].querySelector(".series-head .series-dl")!.textContent).toBe("⬇ S2 (1)");
+    expect(seasons[1].querySelector(".series-head .series-rm")!.textContent).toBe("🗑 S2 (1)");
+    expect(seasons[2].querySelector(".series-head .series-rm")).toBeNull();
+    expect(block.querySelector(".series-actions .series-dl")!.textContent).toBe("⬇ series (5)");
+    expect([...seasons[1].querySelectorAll(".series-body .chip.ep")].map((c) => c.textContent))
+      .toEqual(["S2E01", "S2E02"]);
+    // a season's fold is remembered; a finished show rests on its last season
+    (seasons[2].querySelector(".series-head") as HTMLElement).click();
+    expect(localStorage.getItem("fp.series.season.hotspot.3")).toBe("0");
+    const all = groupSeries([sep(101, "watched"), sep(201, "watched")]).series[0];
+    const b2 = seriesBlock(all, () => {}, undefined, false);
+    expect([...b2.querySelectorAll(".season")].map((s) => s.classList.contains("collapsed")))
+      .toEqual([true, false]);
+  });
   it("honours the phone's own finished evidence a /jobs fetch ahead of the server", () => {
     // EP02 was just played to the end; the server row still says "staged"
     const g = groupSeries([ep(1, "watched"), ep(2), ep(3)]).series[0];
     const block = seriesBlock(g, () => {}, undefined, false, new Set(["ser_hotspot_e02"]));
     const head = block.querySelector(".series-head")!;
     expect(head.textContent).toContain("2/3 watched");
-    expect(head.querySelector("button")!.textContent).toBe("\u2b07 EP03");
+    expect(block.querySelector(".series-actions button")!.textContent).toBe("\u2b07 EP03");
     const chips = [...block.querySelectorAll(".series-body .chip[class*=\"st-\"]")]
       .map((c) => c.textContent);
     expect(chips).toEqual(["watched", "watched", "staged"]);

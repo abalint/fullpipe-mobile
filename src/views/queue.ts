@@ -28,7 +28,7 @@ import {
 } from "../store";
 import { flushOutbox } from "../sync";
 import { isPageSource } from "../pages";
-import { epLabel, finishedEpisodes, groupSeries, isDone, isSeries, nextThumb, nextToWatch } from "../series";
+import { currentSeason, epLabel, finishedEpisodes, groupSeries, isDone, isSeries, nextThumb, nextToWatch, seasonsOf } from "../series";
 import type { SeriesGroup } from "../series";
 import { filterJobs, listControls, sortJobs } from "../listfilter";
 import { deleteVideo, getPosition, getVideoRecord, refreshSidecars } from "../video";
@@ -97,10 +97,20 @@ export function pendingVideoDownloads(jobs: Job[]): Job[] {
   );
 }
 
-/** Episodes of one series the header's "⬇ series" button should fetch: the
-    same staged-and-not-on-phone rule as the top sweep, narrowed to the set. */
-export function pendingSeriesDownloads(g: SeriesGroup): Job[] {
-  return g.episodes.filter((j) => HAS_VIDEO.includes(j.state) && !getVideoRecord(j.episode_id));
+/** Episodes of a series (or one of its seasons) a "⬇ series" / "⬇ S2"
+    button should fetch: every row that has a video on the server and isn't
+    on the phone. Unlike the top sweep this includes **watched** episodes
+    (2026-10-16): a box set is fetched to be watched or rewatched as a whole,
+    and the server keeps (or restores from the media server) the video of a
+    watched series episode — MOBILE.md retention. */
+export function pendingSeriesDownloads(eps: Job[] | SeriesGroup): Job[] {
+  const rows = Array.isArray(eps) ? eps : eps.episodes;
+  return rows.filter((j) => canDownload(j) && !getVideoRecord(j.episode_id));
+}
+
+/** Episodes of a series (or season) whose video is on this phone. */
+export function downloadedSeriesEpisodes(eps: Job[]): Job[] {
+  return eps.filter((j) => !!getVideoRecord(j.episode_id));
 }
 
 /** Seconds → hh:mm:ss for the unwatched-backlog readout. */
@@ -752,8 +762,71 @@ export function seriesSection(
   return section.block;
 }
 
-/** One series on the queue: a header (title · progress · resume/download the
-    next episode · collapse toggle) over its episodes in playlist order. */
+/** A "⬇ … (n)" button that sends every episode in `eps` not yet on the
+    phone to the background queue, repainting in place while they drain. A
+    settled download rebuilds the list (queueView's watchDownloads), which
+    drops `block` and this listener on the next change. Null when there is
+    nothing to fetch, and offline (nothing can be fetched). */
+function bulkDownloadButton(label: string, eps: Job[], block: HTMLElement, offline: boolean): HTMLButtonElement | null {
+  const pending = pendingSeriesDownloads(eps);
+  if (offline || !pending.length) return null;
+  const btn = el("button", "small series-dl") as HTMLButtonElement;
+  const paint = () => {
+    const n = pending.filter((j) => downloadStatus(j.episode_id)).length;
+    btn.disabled = n > 0;
+    btn.textContent = n > 0 ? `⬇ ${n} downloading` : `⬇ ${label} (${pending.length})`;
+  };
+  paint();
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    for (const j of pending) if (!downloadStatus(j.episode_id)) void startDownload(j.episode_id, j.title);
+    paint();
+  });
+  const off = onDownloadChange(() => {
+    if (!block.isConnected) return off();
+    paint();
+  });
+  return btn;
+}
+
+/** A "🗑 … (m)" button that removes every downloaded video in `eps` from the
+    phone (2026-10-16) — the swipe-delete of a series row, in bulk: phone-local
+    only, taps / cached prep / ledger history untouched, works offline, ⬇
+    brings everything back. Episodes mid-download are left alone. Null when
+    nothing in `eps` is on the phone. */
+function bulkRemoveButton(label: string, eps: Job[], name: string, rerender: () => void): HTMLButtonElement | null {
+  const here = downloadedSeriesEpisodes(eps).filter((j) => !downloadStatus(j.episode_id));
+  if (!here.length) return null;
+  const btn = el("button", "small series-rm", `🗑 ${label} (${here.length})`) as HTMLButtonElement;
+  btn.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    const what = here.length === 1 ? "the 1 downloaded episode" : `the ${here.length} downloaded episodes`;
+    if (
+      !confirm(
+        `Remove ${what} of "${name}" from this phone?\n\nOnly the videos (and their subtitle ` +
+          `sidecars) leave the phone. Taps, prep, cards and ledger history stay, and ⬇ brings ` +
+          `them back for a rewatch anytime.`,
+      )
+    )
+      return;
+    btn.disabled = true;
+    for (const j of here) await deleteVideo(j.episode_id).catch(() => {});
+    rerender();
+  });
+  return btn;
+}
+
+const seasonKey = (slug: string, season: number) => `fp.series.season.${slug}.${season}`;
+
+/** One series on the queue: a header (title · progress · thumbs · collapse
+    toggle) over an action strip (resume / fetch the next episode, fetch /
+    remove the whole set — 2026-10-16, all moved off the header so they sit
+    under the fold, above the first episode) and the episodes in playlist
+    order. A show with season
+    numbers (ep_no ≥ 100, series.seasonsOf) gets one collapsible per season,
+    each with its own fetch / remove buttons, and only the season you're in
+    (series.currentSeason) starts open — the rest fold to one line each, so a
+    show on the phone lists the season being watched, not every episode. */
 export function seriesBlock(
   g: SeriesGroup,
   rerender: () => void,
@@ -762,15 +835,25 @@ export function seriesBlock(
   finished?: ReadonlySet<string>,
 ): HTMLElement {
   const done = g.episodes.filter((j) => isDone(j, finished)).length;
-  const onPhone = g.episodes.filter((j) => getVideoRecord(j.episode_id)).length;
+  const onPhone = downloadedSeriesEpisodes(g.episodes).length;
   const { block, head, body } = collapsible(
     collapsedKey(g.slug),
     "series",
     g.title,
     `${done}/${g.episodes.length} watched · ${onPhone} on phone`,
   );
-  // resume action: play the next unwatched episode if it's on the phone, else
-  // fetch it; a finished set offers a rewatch from the top
+  // the whole set's thumbs verdict (every episode row carries it; take the
+  // first) — the only rating a series gets (2026-09-20)
+  head.appendChild(thumbsBlock(g.slug, g.episodes[0]?.series_rating ?? null, onRatingTouch));
+
+  // the action strip, first thing under the header: resume, then fetch every
+  // episode not on the phone (the top "⬇ all videos" sweep leaves series alone, so this
+  // and the season buttons are the only way to bulk-download a show) and
+  // remove every downloaded one
+  const actions = el("div", "series-actions");
+  // resume action (2026-10-16: here, not on the header — the header is
+  // title · progress · thumbs only): play the next unwatched episode if it's
+  // on the phone, else fetch it; a finished set offers a rewatch from the top
   const next = nextToWatch(g, finished) ?? (onPhone ? g.episodes[0] : null);
   if (next) {
     const label = nextToWatch(g, finished) ? epLabel(next) : `↺ ${epLabel(next)}`;
@@ -778,50 +861,52 @@ export function seriesBlock(
       const play = el("a", "small btn", `▶ ${label}`) as HTMLAnchorElement;
       play.href = `#/player/${encodeURIComponent(next.episode_id)}`;
       play.addEventListener("click", (e) => e.stopPropagation());
-      head.appendChild(play);
+      actions.appendChild(play);
     } else if ((!offline || downloadStatus(next.episode_id)) && canDownload(next)) {
       const dl = el("button", "small") as HTMLButtonElement;
-      head.appendChild(
+      actions.appendChild(
         bindDownloadButton(dl, { ep: next.episode_id, title: next.title, idle: `⬇ ${label}` }),
       );
     }
   }
-  // fetch the whole set in one tap (2026-10-15): every staged episode not yet
-  // on the phone goes to the background queue. The top "⬇ all videos" sweep
-  // leaves series alone, so this is the only way to bulk-download a show.
-  // Hidden offline (nothing to fetch) and once the set is fully on the phone.
-  const pendingAll = pendingSeriesDownloads(g);
-  if (!offline && pendingAll.length) {
-    const dlAll = el("button", "small series-dl") as HTMLButtonElement;
-    const paint = () => {
-      const n = pendingAll.filter((j) => downloadStatus(j.episode_id)).length;
-      dlAll.disabled = n > 0;
-      dlAll.textContent = n > 0 ? `⬇ ${n} downloading` : `⬇ series (${pendingAll.length})`;
-    };
-    paint();
-    dlAll.addEventListener("click", (e) => {
-      e.stopPropagation();
-      for (const j of pendingAll) if (!downloadStatus(j.episode_id)) void startDownload(j.episode_id, j.title);
-      paint();
-    });
-    // repaint in place while its episodes drain; a settled download rebuilds
-    // the list (queueView's watchDownloads), which drops this block and its
-    // listener on the next change
-    const off = onDownloadChange(() => {
-      if (!block.isConnected) return off();
-      paint();
-    });
-    head.appendChild(dlAll);
+  const dlAll = bulkDownloadButton("series", g.episodes, block, offline);
+  const rmAll = bulkRemoveButton("series", g.episodes, g.title, rerender);
+  if (dlAll) actions.appendChild(dlAll);
+  if (rmAll) actions.appendChild(rmAll);
+  if (actions.childElementCount) body.appendChild(actions);
+
+  const rows = (eps: Job[], into: HTMLElement) => {
+    for (const j of eps)
+      into.appendChild(
+        swipeable(jobRow(j, rerender, onRatingTouch, offline, finished), () =>
+          void removeJob(j, rerender, offline),
+        ),
+      );
+  };
+  const seasons = seasonsOf(g);
+  if (seasons.length < 2 || seasons[0].season == null) {
+    rows(g.episodes, body);
+    return block;
   }
-  // the whole set's thumbs verdict (every episode row carries it; take the
-  // first) — the only rating a series gets (2026-09-20)
-  head.appendChild(thumbsBlock(g.slug, g.episodes[0]?.series_rating ?? null, onRatingTouch));
-  for (const j of g.episodes)
-    body.appendChild(
-      swipeable(jobRow(j, rerender, onRatingTouch, offline, finished), () =>
-        void removeJob(j, rerender, offline),
-      ),
+  const current = currentSeason(g, finished);
+  for (const sg of seasons) {
+    const n = sg.season as number;
+    const sDone = sg.episodes.filter((j) => isDone(j, finished)).length;
+    const sHere = downloadedSeriesEpisodes(sg.episodes).length;
+    const season = collapsible(
+      seasonKey(g.slug, n),
+      "season",
+      sg.label,
+      `${sDone}/${sg.episodes.length} watched · ${sHere} on phone`,
+      n !== current,
     );
+    const dl = bulkDownloadButton(`S${n}`, sg.episodes, block, offline);
+    const rm = bulkRemoveButton(`S${n}`, sg.episodes, `${g.title} ${sg.label}`, rerender);
+    if (dl) season.head.appendChild(dl);
+    if (rm) season.head.appendChild(rm);
+    rows(sg.episodes, season.body);
+    body.appendChild(season.block);
+  }
   return block;
 }
 

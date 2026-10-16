@@ -77,6 +77,45 @@ export function epLabel(j: Job): string {
   return `EP${String(n).padStart(2, "0")}`;
 }
 
+/** Season folded into the playlist order by tools.series (S2E03 → 203):
+    ep_no ≥ 100 means hundreds = season; a show ingested without season
+    numbers (ep_no 1..N) has none. */
+export function seasonOf(j: Job): number | null {
+  const n = j.ep_no ?? 0;
+  return n >= 100 ? Math.floor(n / 100) : null;
+}
+
+export interface SeasonGroup {
+  season: number | null; // null = the show has no season numbering
+  label: string; // "Season 2" / "" for an unseasoned show
+  episodes: Job[]; // ascending ep_no
+}
+
+/** A series' episodes split by season, in season order (2026-10-16). A show
+    without season numbers is one group labelled "". */
+export function seasonsOf(g: SeriesGroup): SeasonGroup[] {
+  const by = new Map<number | null, SeasonGroup>();
+  for (const j of g.episodes) {
+    const n = seasonOf(j);
+    let sg = by.get(n);
+    if (!sg) {
+      sg = { season: n, label: n == null ? "" : `Season ${n}`, episodes: [] };
+      by.set(n, sg);
+    }
+    sg.episodes.push(j);
+  }
+  return [...by.values()].sort((a, b) => (a.season ?? 0) - (b.season ?? 0));
+}
+
+/** The season you're in: the one holding the next episode to watch; a
+    finished show rests on its last season. Null for an unseasoned show. */
+export function currentSeason(g: SeriesGroup, finished?: ReadonlySet<string>): number | null {
+  const next = nextToWatch(g, finished);
+  if (next) return seasonOf(next);
+  const last = g.episodes[g.episodes.length - 1];
+  return last ? seasonOf(last) : null;
+}
+
 /** Split a job list into standalone rows and per-series groups (episodes in
     playlist order; groups in title order). */
 export function groupSeries(jobs: Job[]): { standalone: Job[]; series: SeriesGroup[] } {
