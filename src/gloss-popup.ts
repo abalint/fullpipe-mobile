@@ -21,9 +21,11 @@ import { inflectionAt } from "./inflection";
 import { grammarAt, NO_GRAMMAR, NO_PHRASES, phrasesAt } from "./paint";
 import type { GrammarLists, PhraseLists } from "./paint";
 import { rubyWord, segsNode } from "./prep-render";
+import { inContext } from "./readings";
 import { cycleTap, getTaps, grammarTapKey, phraseTapKey, recordLookup } from "./store";
 import type {
   Definitions,
+  DictEntry,
   EncounterMode,
   GlossEntry,
   GrammarPoint,
@@ -165,8 +167,10 @@ export function createGlossPopup(opts: GlossPopupOptions): GlossPopup {
 
   /** Dictionary senses for one key (capped — this is a glance, not a
       dictionary page). `skipFirstReading`: the head already shows it. */
-  const senses = (defs: Definitions, key: string, max: number): HTMLElement[] => {
-    const entries = defs[key] ?? [];
+  const senses = (defs: Definitions, key: string, max: number,
+    inLine?: DictEntry[]): HTMLElement[] => {
+    // inLine: the key's entries ordered for the tapped token (readings.ts)
+    const entries = inLine ?? defs[key] ?? [];
     return entries.slice(0, max).map((entry) => {
       const d = el("div", "gp-dict");
       // curate-authored definition (word JMdict lacks) — label the source
@@ -288,7 +292,10 @@ export function createGlossPopup(opts: GlossPopupOptions): GlossPopup {
     const word = el("div", "gp-layer gp-word");
     const head = el("div", "gp-head");
     if (covering.length || units.length) head.appendChild(el("span", "gp-tag", "word"));
-    head.appendChild(rubyWord(lemma, info?.entry.reading ?? entries[0]?.r[0]));
+    // the word as THIS line reads it: the entry that agrees with the
+    // token's reading leads (市 → し the city, not いち the market)
+    const ctx = inContext(entries, lemma, ti != null ? lineTokens[ti] : undefined);
+    head.appendChild(rubyWord(lemma, info?.entry.reading ?? ctx.reading));
     head.appendChild(markButton(lemma, !!opts.interest?.().has(lemma), painted));
     word.appendChild(head);
     // how the tapped word is conjugated HERE — deterministic from the
@@ -319,7 +326,7 @@ export function createGlossPopup(opts: GlossPopupOptions): GlossPopup {
       word.appendChild(why);
     }
     // dictionary senses
-    word.append(...senses(defs, lemma, 2));
+    word.append(...senses(defs, lemma, 2, ctx.entries));
     // the line's UNPLACED grammar (GRAMMAR.md) — a curate-only note or a
     // proposed pattern the matcher gave no span, so there is no token to
     // tap for it; it belongs to the sentence, so any word tap surfaces it
