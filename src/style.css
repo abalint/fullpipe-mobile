@@ -44,7 +44,8 @@ nav {
 }
 nav a {
   flex: 1; text-align: center; padding: 12px 0; color: var(--muted);
-  text-decoration: none; font-size: .85rem; /* six tabs since the Journal */
+  text-decoration: none; font-size: .75rem; /* seven tabs since the front page */
+  white-space: nowrap;
 }
 nav a.active { color: var(--accent); font-weight: 600; }
 
@@ -946,3 +947,62 @@ button.small.on { border-color: var(--accent); color: var(--accent); }
 .amb-musicrow { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .amb-musicrow .amb-vol { flex: 1; margin: 0; }
 .amb-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 14px; }
+
+/* --- Front page (the newsroom's edition) ---------------------------------- */
+.fp-bar .fp-day { font-weight: 600; min-width: 7.5em; text-align: center; }
+.fp-item { border-bottom: 1px solid var(--border); }
+.fp-head { padding: 10px 2px; cursor: pointer; }
+.fp-title { font-size: 1.02rem; line-height: 1.5; color: var(--accent);
+            overflow-wrap: anywhere; }
+.fp-item.opened .fp-title { color: var(--muted); }   /* a visited link */
+.fp-item.open .fp-title { color: var(--fg); font-weight: 600; }
+.fp-item.urgent .fp-title { color: var(--dunno); }
+.fp-meta { margin-top: 3px; display: flex; gap: 6px; align-items: center;
+           flex-wrap: wrap; font-size: .78rem; }
+.chip.fp-desk { background: color-mix(in srgb, var(--accent) 15%, transparent);
+                color: var(--accent); }
+.chip.fp-urgent { background: color-mix(in srgb, var(--dunno) 22%, transparent);
+                  color: var(--dunno); font-weight: 600; }
+.fp-body { padding: 2px 2px 14px; }
+.fp-body[hidden] { display: none; }
+.fp-block { margin-bottom: 10px; }
+.fp-block.fp-headline .post-body { font-size: 1.1rem; font-weight: 600; }
+.fp-block.fp-summary { background: var(--card); border-radius: 10px;
+                       padding: 6px 12px; }
+.fp-block.fp-note { border-left: 3px solid var(--accent); padding-left: 10px; }
+.fp-note-label { font-size: .72rem; color: var(--accent); font-weight: 600; }
+.fp-voices { margin: 18px 0 8px; font-size: .8rem; color: var(--muted);
+             letter-spacing: .08em; }
+.fp-camp { margin: 12px 0 6px; font-weight: 600; font-size: .9rem; }
+.fp-block.fp-reaction { background: var(--card); border-radius: 10px;
+                        padding: 6px 12px; }
+.fp-react-head { display: flex; gap: 8px; align-items: center;
+                 font-size: .72rem; color: var(--muted); }
+.chip.fp-native { background: color-mix(in srgb, var(--know) 22%, transparent);
+                  color: var(--know); }
+.chip.fp-translated { background: color-mix(in srgb, var(--unk) 22%, transparent);
+                      color: var(--unk); }
+.fp-foot { margin-top: 12px; display: flex; flex-direction: column; gap: 8px;
+           align-items: flex-start; }
+.fp-sources { font-size: .78rem; overflow-wrap: anywhere; }
+.fp-sources a { color: var(--muted); }
+/* the front page's bar is one slim row that scrolls away with the list —
+   not the thread reader's sticky toolbar */
+.reader-toolbar.fp-bar { position: static; padding: 0 0 2px; gap: 6px;
+                         background: none; }
+.fp-bar button.small, .fp-bar .btn.small { padding: 2px 9px; font-size: .72rem; }
+.fp-bar .fp-day { font-size: .85rem; min-width: 0; }
+.front-view > .status { margin: 2px 0 4px; font-size: .75rem; }
+
+/* swipe a headline away / how much was read */
+.fp-item .swipe { margin-bottom: 0; border-radius: 0; }
+.fp-item .swipe-content { background: var(--bg); }
+.fp-item.dismissed .fp-title { text-decoration: line-through; color: var(--muted); }
+.front-view > .fp-progress { margin: 0 0 4px; font-size: .75rem; }
+.front-view > .fp-progress:empty { display: none; }
+button.small.fp-hidden, button.small.fp-restore { padding: 1px 8px; font-size: .7rem; }
+button.small.fp-hidden { margin-bottom: 4px; }
+.fp-videos { margin-top: 8px; }
+.fp-videos .job { margin-bottom: 8px; }
+/* the player's skip-this-video button, set apart from the cue jumps */
+button.pv.skip { margin-left: 4px; }

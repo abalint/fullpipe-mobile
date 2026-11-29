@@ -1,11 +1,13 @@
-// App shell: hash router + bottom nav. Tabs: queue / listen / read (pages +
-// manga) / journal / progress / settings; player, page and manga routes carry an episode id.
+// App shell: hash router + bottom nav. Tabs: queue / news (the front page) /
+// listen / read (pages + manga) / journal / progress / settings; player, page
+// and manga routes carry an episode id, the front page an optional day.
 
 import "./style.css";
 import { queueView } from "./views/queue";
 import { passiveView } from "./views/passive";
 import { pagesView } from "./views/pages";
 import { readerView } from "./views/reader";
+import { frontView } from "./views/front";
 import { mangaReaderView } from "./views/manga-reader";
 import { playerView } from "./views/player";
 import { settingsView } from "./views/settings";
@@ -19,6 +21,7 @@ import { installShareTarget } from "./share";
 import { isPageSource } from "./pages";
 import { getCachedJobs, getSettings, hydratePrepCache } from "./store";
 import { nowPlayingStrip } from "./nowplaying";
+import { pullSavedPositions } from "./video";
 import { installDownloads } from "./downloads";
 import { ambienceStrip } from "./views/ambience-panel";
 
@@ -46,6 +49,7 @@ function route(): void {
   else if (view === "page" && arg) node = readerView(arg);
   else if (view === "manga" && arg) node = mangaReaderView(arg);
   else if (view === "pages") node = pagesView();
+  else if (view === "front") node = frontView(arg || undefined);
   else if (view === "listen") node = passiveView();
   else if (view === "progress") node = statsView();
   else if (view === "journal") node = journalView();
@@ -75,8 +79,12 @@ const pullListenLog = () =>
     if (location.hash.startsWith("#/progress")) route();
   });
 void pullListenLog();
+// …and where the background audio got to, so resume points follow it
+void pullSavedPositions();
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") void pullListenLog();
+  if (document.visibilityState !== "visible") return;
+  void pullListenLog();
+  void pullSavedPositions();
 });
 
 // background episode downloads: native events + catch up on anything that

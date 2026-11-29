@@ -38,7 +38,7 @@ import {
 } from "./store";
 import { flushOutbox } from "./sync";
 import { api, ApiError } from "./api";
-import { backlogSeconds, hms, jobRow, pendingSeriesDownloads, pendingVideoDownloads, seriesBlock, seriesSection, sortJobs, starBar, thumbsBlock }
+import { backlogSeconds, hms, jobRow, pendingSeriesDownloads, pendingVideoDownloads, seriesBlock, seriesSection, sortJobs, thumbOfStar, thumbsBlock, verdictBar }
   from "./views/queue";
 import { groupSeries } from "./series";
 import { statsView } from "./views/stats";
@@ -329,19 +329,32 @@ describe("api request timeout", () => {
   });
 });
 
-describe("starBar", () => {
-  it("fills to the rating, sets on tap, clears on re-tap of the current star", () => {
-    let sent: number | null | undefined;
-    const bar = starBar(3, (r) => (sent = r));
-    const stars = bar.querySelectorAll<HTMLButtonElement>(".star");
-    expect(stars.length).toBe(5);
-    expect([...stars].map((s) => s.classList.contains("on"))).toEqual(
-      [true, true, true, false, false]);
+describe("verdictBar", () => {
+  const thumbs = (bar: HTMLElement) => [...bar.querySelectorAll<HTMLButtonElement>(".thumb")];
+  it("shows the stored 1-5 rating as thumbs; an old 3 lights neither", () => {
+    const lit = (r: number | null) =>
+      thumbs(verdictBar(r, () => {})).map((b) => `${b.textContent}${b.classList.contains("on") ? "*" : ""}`);
+    expect(lit(null)).toEqual(["👎", "👍"]);
+    expect(lit(3)).toEqual(["👎", "👍"]);
+    expect(lit(1)).toEqual(["👎👎*", "👍"]);
+    expect(lit(2)).toEqual(["👎*", "👍"]);
+    expect(lit(4)).toEqual(["👎", "👍*"]);
+    expect(lit(5)).toEqual(["👎", "👍👍*"]);
+    expect([1, 2, 3, 4, 5, null].map(thumbOfStar)).toEqual([-2, -1, null, 1, 2, null]);
+  });
 
-    stars[4].click(); // different star → new rating
-    expect(sent).toBe(5);
-    stars[2].click(); // current rating → clear
-    expect(sent).toBeNull();
+  it("writes 1 / 2 / 4 / 5: single on first tap, double on a re-tap, never clears", () => {
+    const tap = (r: number | null, side: 0 | 1) => {
+      let sent: number | undefined;
+      thumbs(verdictBar(r, (v) => (sent = v)))[side].click();
+      return sent;
+    };
+    expect(tap(null, 1)).toBe(4); // unrated → 👍
+    expect(tap(4, 1)).toBe(5); // 👍 → 👍👍
+    expect(tap(5, 1)).toBe(4); // 👍👍 → 👍
+    expect(tap(4, 0)).toBe(2); // other side → 👎
+    expect(tap(2, 0)).toBe(1); // 👎 → 👎👎
+    expect(tap(3, 0)).toBe(2); // an old ★3 takes a direction
   });
 });
 

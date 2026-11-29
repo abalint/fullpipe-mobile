@@ -274,7 +274,7 @@ export function getOutbox(): OutboxAction[] {
   return migrated;
 }
 
-function pushAction(action: OutboxAction): void {
+export function pushAction(action: OutboxAction): void {
   write(K.outbox, [...getOutbox(), action]);
 }
 
@@ -286,6 +286,9 @@ export function actionEpisode(a: OutboxAction): string {
   if (a.kind === "viewtime") return a.segment.episode_id;
   if (a.kind === "viewtime_delete") return "";
   if (a.kind === "journal" || a.kind === "journal_delete") return "";
+  // a behaviour event is not the episode's own state: no "pending sync"
+  // chip, and deleting the row must not drop the record of having picked it
+  if (a.kind === "event") return "";
   return a.episode_id;
 }
 

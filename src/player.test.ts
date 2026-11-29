@@ -909,7 +909,8 @@ describe("player under-video actions", () => {
     // order: synopsis · rating · actions
     const kids = [...under.children].map((c) => c.className.split(" ")[0]);
     expect(kids.slice(0, 3)).toEqual(["synopsis", "player-rating", "bar-row"]);
-    expect(under.querySelectorAll(".rating .star.on").length).toBe(4); // prefilled from the row
+    // prefilled from the row: a stored 4 is a single thumbs-up
+    expect(under.querySelector(".rating .thumb.up.on")!.textContent).toBe("👍");
     expect([...under.querySelectorAll(".bar-row button")].map((b) => b.textContent)).toEqual([
       "🗑 delete", "🎧 passive", "🃏 mint cards",
     ]);

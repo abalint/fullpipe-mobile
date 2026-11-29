@@ -52,6 +52,8 @@ interface PassiveAudioPlugin {
   seekBy(opts: { deltaMs: number }): Promise<void>;
   setSleepTimer(opts: { minutes: number }): Promise<void>; // 0 cancels
   setSavedPosition(opts: { episodeId: string; positionMs: number }): Promise<void>; // ≤0 clears
+  /** The native resume store, ms by episode id (0 = finished, cleared). */
+  getSavedPositions(): Promise<{ positions: Record<string, number> }>;
   getLastEpisode(): Promise<{ episodeId?: string }>; // queue memory; works with the service dead
   // the service's own listening-time log (it runs with the webview dead, so
   // it keeps the minutes itself): closed segments awaiting import, and the
@@ -66,6 +68,27 @@ interface PassiveAudioPlugin {
 }
 
 export const PassiveAudio = registerPlugin<PassiveAudioPlugin>("PassiveAudio");
+
+/** MediaSession for the in-app video player (VideoSessionPlugin). The webview
+    <video> has no session of its own, so without this a headphone / bluetooth
+    play-pause press never reaches the player. The player mirrors its state in
+    with update(); presses come back as "action" events. */
+interface VideoSessionPlugin {
+  update(opts: {
+    playing: boolean;
+    positionMs: number;
+    durationMs?: number;
+    speed?: number;
+    title?: string;
+  }): Promise<void>;
+  release(): Promise<void>;
+  addListener(
+    eventName: "action",
+    fn: (e: { action: "play" | "pause" }) => void,
+  ): Promise<PluginListenerHandle>;
+}
+
+export const VideoSession = registerPlugin<VideoSessionPlugin>("VideoSession");
 
 /** Where playback should begin: an explicitly tapped episode wins, else the
     remembered last-played episode (the queue's memory), else the top. An

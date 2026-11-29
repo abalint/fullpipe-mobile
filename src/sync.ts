@@ -47,6 +47,8 @@ function send(action: OutboxAction): Promise<unknown> {
       return api.postJournal(action.entry);
     case "journal_delete":
       return api.deleteJournal(action.entry_id);
+    case "event":
+      return api.postEvent(action.event);
   }
 }
 

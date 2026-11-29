@@ -25,6 +25,11 @@ export interface Job {
   kind?: "episode" | "page" | "manga";
   state: JobState;
   passive?: boolean; // shelved into the passive-listening collection
+  /** A short news clip paired with a front-page article (server tools.news
+      attach): Stage 1 only, never curated. Reached from its article's video
+      button; kept out of the main video lists (the Queue tab folds them into
+      one collapsed section). */
+  light?: boolean;
   progress?: number; // 0..1 within the current state, if the worker reports it
   progress_msg?: string | null; // live narration ("pushing card 3/12")
   rating?: number | null; // 1-5 overall star from the ledger; null/absent = unrated
@@ -207,6 +212,84 @@ export interface PageDoc {
   board?: string;
   post_count: number;
   posts: PagePost[];
+}
+
+/** One block of a front-page item (server tools/news.py): the headline, the
+    simple-Japanese summary, a "why this matters" note, a body paragraph or
+    one reaction. `lines` are runs of sentence idxs into the transcript, as
+    page posts are. A reaction says whose Japanese it is: `native` true =
+    written in Japanese by its author, false = translated by the newsroom. */
+export type NewsRole = "headline" | "summary" | "note" | "body" | "reaction";
+export interface NewsBlock {
+  role: NewsRole;
+  lines: number[][];
+  site?: string;
+  native?: boolean;
+  camp?: string;
+  url?: string;
+  author?: string;
+}
+
+export interface NewsSource {
+  title?: string;
+  url: string;
+  lang?: string;
+}
+
+export type NewsForm = "native" | "written" | "deep" | "digest";
+
+/** GET /news/{id} — one item's reader structure; tokens ride in /transcript.
+    Blocks sit on a pseudo-clock (`page_secs` each), as manga pages do, so a
+    read sitting's `played` ranges are the blocks that were on screen. */
+export interface NewsDoc {
+  episode_id: string;
+  date: string;
+  desk: string;
+  desk_label: string;
+  form: NewsForm;
+  headline: string;
+  urgent: boolean;
+  story: string | null;
+  video: string | null;
+  origin: { site?: string; url?: string } | null;
+  sources: NewsSource[];
+  page_secs: number;
+  block_count: number;
+  duration: number;
+  published_at: string;
+  blocks: NewsBlock[];
+}
+
+/** One row of an edition (GET /frontpage). */
+export interface EditionItem {
+  id: string;
+  desk: string;
+  desk_label?: string;
+  form: NewsForm;
+  headline: string;
+  urgent: boolean;
+  story?: string | null;
+  video?: string | null;
+  blocks: number;
+  chars: number;
+  known_share: number;
+  added_at: string;
+  /** set when the server re-published the item (a correction) */
+  updated_at?: string;
+  /** the ledger's finished marker for the item */
+  read?: boolean;
+  /** swiped off the front page (reversible; files and ledger untouched) */
+  dismissed?: boolean;
+}
+
+/** GET /frontpage — the newsroom's edition for a day. `status` is the
+    nightly run's own line; `dates` every edition on the server, newest first. */
+export interface Edition {
+  date: string | null;
+  status: string | null;
+  built_at?: string;
+  items: EditionItem[];
+  dates?: string[];
 }
 
 /** One speech bubble (mokuro text block) on a manga page: its box in page
@@ -639,4 +722,46 @@ export type OutboxAction =
   | { id: string; kind: "viewtime"; segment: ViewSegment }
   | { id: string; kind: "viewtime_delete"; segment_id: string }
   | { id: string; kind: "journal"; entry: JournalEntry }
-  | { id: string; kind: "journal_delete"; entry_id: string };
+  | { id: string; kind: "journal_delete"; entry_id: string }
+  | { id: string; kind: "event"; event: BehaviorEvent };
+
+/** A video was started: `offered` is every ready, unwatched video that was
+    on offer at that moment (server behavior_events — what was passed over is
+    the informative half). Recorded silently; nothing is ever asked. */
+export type ChoiceEvent = Extract<BehaviorEvent, { kind: "choice" }>;
+export type BehaviorEvent =
+  | {
+      id: string;
+      kind: "choice";
+      episode_id: string;
+      at: string;
+      /** which list the pick was made from */
+      surface: string | null;
+      offered: { id: string; on_phone: boolean }[];
+      /** a box-set episode: "next in the series" is not a pick among alternatives */
+      series: boolean;
+      /** picked by hand from a list, or arrived at by the player rolling on
+          (autoplay) / by skipping the one before — only "list" is a choice */
+      via: "list" | "auto" | "skip";
+    }
+  | {
+      id: string;
+      kind: "skip";
+      episode_id: string;
+      at: string;
+      /** how far in the skip button was pressed, 0..1 */
+      fraction: number | null;
+      secs: number;
+      /** what the player moved on to (null: nothing was next) */
+      to: string | null;
+      series: boolean;
+    };
+
+/** GET /upnext — the order the player rolls through the ready standalone
+    videos in (server tools.engage.upnext): a randomised ranking, better bets
+    earlier, reshuffled daily. */
+export interface UpNext {
+  order: string[];
+  scores: Record<string, number>;
+  policy: { name: string; tau: number; day: string };
+}

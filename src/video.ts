@@ -69,6 +69,31 @@ export function savePosition(ep: string, seconds: number): void {
   }).catch(() => {});
 }
 
+/** Save on this side only — for positions that come *from* the native
+    service (audio mode's ticks), which keeps its own copy. */
+export function savePositionLocal(ep: string, seconds: number): void {
+  localStorage.setItem(posKey(ep), String(seconds));
+}
+
+/** Re-read the native resume store into ours. The service keeps playing (and
+    saving) with the webview paused or dead, so after any stretch away its
+    copy is the current one: every save here is mirrored there, never the
+    other way round. Call on start and on each return to the foreground.
+    Resolves quietly on web / with no plugin. */
+export async function pullSavedPositions(): Promise<void> {
+  let positions: Record<string, number>;
+  try {
+    ({ positions } = await PassiveAudio.getSavedPositions());
+  } catch {
+    return;
+  }
+  for (const [ep, ms] of Object.entries(positions ?? {})) {
+    if (ep.startsWith("__") || typeof ms !== "number") continue;
+    if (ms > 0) localStorage.setItem(posKey(ep), String(ms / 1000));
+    else localStorage.removeItem(posKey(ep)); // finished in the background
+  }
+}
+
 export function clearPosition(ep: string): void {
   localStorage.removeItem(posKey(ep));
   void PassiveAudio.setSavedPosition({ episodeId: ep, positionMs: 0 }).catch(() => {});

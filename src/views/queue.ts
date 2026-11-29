@@ -4,6 +4,8 @@
 // live and server-only ones hidden. Pending outbox actions overlay the rows so
 // a queued close-out reads as watched.
 
+import { sweepDone } from "../cleanup";
+import { noteSurface } from "../choice";
 import { api, ApiError } from "../api";
 import { cancelTapSync } from "../livesync";
 import {
@@ -217,12 +219,36 @@ export function swipeable(content: HTMLElement, onDelete: () => void): HTMLEleme
     future curation) and survives the queue row's deletion — watched episodes
     keep their whole ledger row, unwatched-but-rated ones keep a rating-only
     tombstone. */
-export function starBar(rating: number | null | undefined, onRate: (r: number | null) => void): HTMLElement {
-  const bar = el("div", "stars");
-  for (let n = 1; n <= 5; n++) {
-    const filled = rating != null && n <= rating;
-    const b = el("button", `star${filled ? " on" : ""}`, filled ? "★" : "☆") as HTMLButtonElement;
-    b.addEventListener("click", () => onRate(n === rating ? null : n));
+/** The video verdict as thumbs (2026-11-29, replacing the five stars): the
+    same four steps a series gets — 👎👎 · 👎 · 👍 · 👍👍 — because a forced
+    direction carries more signal than a scale whose middle ("ok") took half
+    of all ratings. Stored on the ledger's existing 1–5 scale so history and
+    every reader of it stay valid: 👎👎 = 1, 👎 = 2, 👍 = 4, 👍👍 = 5. An old
+    ★3 shows as no thumb lit (it was never a verdict either way) and stays
+    until a thumb is tapped. Tapping the lit side toggles single ⇄ double;
+    the other side switches; nothing clears (series.ts nextThumb). */
+const STAR_OF_THUMB: Record<number, number> = { [-2]: 1, [-1]: 2, 1: 4, 2: 5 };
+export function thumbOfStar(rating: number | null | undefined): SeriesRating | null {
+  if (rating == null || rating === 3) return null;
+  return (rating <= 1 ? -2 : rating === 2 ? -1 : rating === 4 ? 1 : 2) as SeriesRating;
+}
+export function verdictBar(rating: number | null | undefined, onRate: (r: number) => void): HTMLElement {
+  const bar = el("div", "thumbs verdict");
+  const cur = thumbOfStar(rating);
+  for (const dir of [-1, 1] as const) {
+    const on = cur != null && Math.sign(cur) === dir;
+    const dbl = on && Math.abs(cur!) === 2;
+    const b = el(
+      "button",
+      `thumb ${dir > 0 ? "up" : "down"}${on ? " on" : ""}${dbl ? " dbl" : ""}`,
+      (dir > 0 ? "👍" : "👎").repeat(dbl ? 2 : 1),
+    ) as HTMLButtonElement;
+    b.title = dir > 0 ? "Thumbs up — tap again for double" : "Thumbs down — tap again for double";
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      onRate(STAR_OF_THUMB[nextThumb(cur, dir)]);
+    });
     bar.appendChild(b);
   }
   return bar;
@@ -389,17 +415,9 @@ export function ratingBlock(
   const renderStars = () => {
     starsHost.textContent = "";
     starsHost.appendChild(
-      starBar(rating, (r) => {
+      verdictBar(rating, (r) => {
         onInteract?.();
-        rating = r; // starBar resolved re-tap-to-clear already
-        if (rating == null) {
-          tags.clear();
-          for (const b of tagButtons.values()) b.classList.remove("on");
-          axes.clear();
-          renderAxes();
-          note = "";
-          noteBox.value = "";
-        }
+        rating = r; // a thumb only ever moves the verdict; nothing clears it
         renderStars();
         showVideoSurvey();
         send();
@@ -627,33 +645,6 @@ export function jobRow(
   return row;
 }
 
-/** What deleting this row actually costs, so the confirm isn't a mystery.
-    Mirrors the server's purge rules (app.py delete_job / purge_episode). */
-function deleteMessage(job: Job): string {
-  const name = job.title || job.source || job.episode_id;
-  if (isSeries(job))
-    return (
-      `Remove "${name}" from this phone?\n\nSeries episode — only the downloaded video ` +
-      `(and its subtitle sidecars) leave the phone. The PC keeps the video, transcript, ` +
-      `prep, cards and ledger history, so ⬇ brings it back for a rewatch anytime.`
-    );
-  if (job.state === "watched")
-    return (
-      `Delete "${name}"?\n\nAlready watched ✔ — its Anki cards and ledger history are kept. ` +
-      `This only clears the video and prep files off the server. Safe.`
-    );
-  if (job.state === "staged" || job.state === "reconciled")
-    return (
-      `Delete "${name}"?\n\nNot finished — no cards were pushed. The words in the parts you ` +
-      `played (and your marks) stay in the ledger; the rest of its traces are unwound.` +
-      (job.rating != null ? "\nThe star rating is kept." : "")
-    );
-  return `Delete "${name}"?\nRemoves the download and all server artifacts. Nothing has been mined from it.`;
-}
-
-/** Delete everywhere: server first (artifacts + queue row + unwatched-ledger
-    unwind happen there), then every local trace. Server failure keeps local
-    state intact so the row stays visible for retry. */
 export async function removeJob(job: Job, reload: () => void, offline = false): Promise<void> {
   // Series episodes: phone-local only. Nothing on the server is touched
   // (DELETE is refused for them anyway) — taps, cached prep and outbox
@@ -663,7 +654,8 @@ export async function removeJob(job: Job, reload: () => void, offline = false): 
       alert("Nothing downloaded for this episode — series rows are removed on the PC (tools.series remove).");
       return;
     }
-    if (!confirm(deleteMessage(job))) return;
+    // swipe + the tap on the revealed button is the confirmation (2026-11-29:
+    // a dialog on top of that was friction); ⬇ brings a series episode back
     await deleteVideo(job.episode_id).catch(() => {});
     reload();
     return;
@@ -680,7 +672,6 @@ export async function removeJob(job: Job, reload: () => void, offline = false): 
     alert(`Still ${job.state} — let Stage 1 finish or fail first, then delete.`);
     return;
   }
-  if (!confirm(deleteMessage(job))) return;
   try {
     await api.deleteJob(job.episode_id);
   } catch (e) {
@@ -911,6 +902,7 @@ export function seriesBlock(
 }
 
 export function queueView(): HTMLElement {
+  noteSurface("queue");
   const root = el("div", "view");
 
   // enqueue box (share-sheet lands here too, via ?share= — wired later)
@@ -984,7 +976,9 @@ export function queueView(): HTMLElement {
       list.appendChild(row);
     }
     // passive-shelved episodes live on the Listen tab, page jobs on Pages
-    const mine = jobs.filter((j) => j.kind !== "page" && j.kind !== "manga" && !isPassive(j));
+    const mine = jobs.filter(
+      (j) => j.kind !== "page" && j.kind !== "manga" && !isPassive(j) && !j.light,
+    );
     const { sort, filter } = controls.current();
     const shown = sortJobs(filterJobs(mine, filter, undefined, undefined, finished), sort);
     controls.update(mine, shown.length);
@@ -998,6 +992,26 @@ export function queueView(): HTMLElement {
           void removeJob(j, rerender, offline),
         ),
       );
+    // news clips (the front page's related videos): watched from their
+    // article, listed here folded away so they can still be managed/deleted
+    const clips = jobs.filter((j) => j.light && !isPassive(j));
+    if (clips.length) {
+      const onPhone = clips.filter((j) => getVideoRecord(j.episode_id)).length;
+      const sec = collapsible(
+        "fp.queue.clips.collapsed",
+        "series-section",
+        "News clips",
+        `${clips.length} · ${onPhone} on phone`,
+        true,
+      );
+      for (const j of clips)
+        sec.body.appendChild(
+          swipeable(jobRow(j, rerender, onRatingTouch, offline, finished), () =>
+            void removeJob(j, rerender, offline),
+          ),
+        );
+      list.appendChild(sec.block);
+    }
   }
 
   /** Pull prep docs for every curated episode in the background so "staged
@@ -1071,6 +1085,10 @@ export function queueView(): HTMLElement {
       offline = false;
       cacheJobs(jobs); // snapshot for the offline queue screen
       render();
+      // done videos from before today clear themselves (cleanup.ts) — quietly
+      void sweepDone(jobs).then((gone) => {
+        if (gone.length && root.isConnected) void load();
+      });
       void cacheStagedPreps().then((fetched) => {
         if (fetched && root.isConnected && !offline) render(); // prep buttons may appear
       });

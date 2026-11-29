@@ -2,8 +2,11 @@
 // Plain HTTP inside the tailnet; bearer token as belt-and-suspenders.
 
 import type {
+  BehaviorEvent,
   ConfirmCandidate,
   Definitions,
+  Edition,
+  EditionItem,
   FollowState,
   ItemKind,
   Job,
@@ -20,6 +23,7 @@ import type {
   TapBatch,
   TapMark,
   TranscriptDoc,
+  UpNext,
   ViewSegment,
   JournalEntry,
 } from "./types";
@@ -201,6 +205,25 @@ export const api = {
   // page-job post structure for the reader (tokens ride in /transcript)
   pageUrl: (id: string) => `${base()}/page/${encodeURIComponent(id)}`,
   getPage: (id: string) => request<PageDoc>(`/page/${encodeURIComponent(id)}`),
+  // the newsroom's edition for a day (latest when no date) and one item's
+  // block structure (tokens ride in /transcript, like a page)
+  getFrontpage: (date?: string) =>
+    request<Edition>(`/frontpage${date ? `?date=${encodeURIComponent(date)}` : ""}`),
+  newsUrl: (id: string) => `${base()}/news/${encodeURIComponent(id)}`,
+  // the order autoplay / skip roll through the ready standalone videos in
+  getUpNext: () => request<UpNext>("/upnext"),
+  // one behaviour event (what was picked, and what else was on offer)
+  postEvent: (event: BehaviorEvent) =>
+    request<{ id: string; duplicate: boolean }>("/events", {
+      method: "POST",
+      body: JSON.stringify(event),
+    }),
+  // swipe an item off the front page / bring it back (a flag, nothing deleted)
+  dismissNews: (id: string, dismissed: boolean) =>
+    request<EditionItem>(`/news/${encodeURIComponent(id)}/dismiss`, {
+      method: "POST",
+      body: JSON.stringify({ dismissed }),
+    }),
   // manga volume structure (pages + bubbles as sentence-idx runs; tokens ride
   // in /transcript) and the page scans (media auth — ?t= for downloadFile)
   mangaUrl: (id: string) => `${base()}/manga/${encodeURIComponent(id)}`,

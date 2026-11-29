@@ -184,6 +184,28 @@ public class PassiveAudioPlugin extends Plugin {
         call.resolve();
     }
 
+    /** Every resume position in the native store, ms by episode id — the
+        one copy the service keeps current with the webview paused or gone,
+        so the webview re-reads it on start and on every return. 0 = the
+        service finished the track (resume point cleared). */
+    @PluginMethod
+    public void getSavedPositions(PluginCall call) {
+        android.content.SharedPreferences prefs = getContext()
+                .getSharedPreferences(PassiveAudioService.POSITIONS_PREFS,
+                        android.content.Context.MODE_PRIVATE);
+        JSObject out = new JSObject();
+        for (java.util.Map.Entry<String, ?> e : prefs.getAll().entrySet()) {
+            if (e.getValue() instanceof Long) out.put(e.getKey(), (Long) e.getValue());
+        }
+        // the live track is ahead of its last 5-second save
+        PassiveAudioService s = PassiveAudioService.get();
+        String ep = s != null ? s.currentEpisodeId() : null;
+        if (ep != null && s.getPositionMs() > 0) out.put(ep, s.getPositionMs());
+        JSObject o = new JSObject();
+        o.put("positions", out);
+        call.resolve(o);
+    }
+
     /** The episode the queue last had loaded — its memory. Read straight from
         prefs so it works with the service dead; play() uses it to pick up
         where listening left off. */

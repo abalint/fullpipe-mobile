@@ -242,7 +242,11 @@ public class PassiveAudioService extends Service {
 
             @Override
             public void onPause() {
-                pause();
+                // headphones that still believe we're playing (the bluetooth
+                // stack's status lags / is forced while another stream idles)
+                // send PAUSE again — while paused that press means play
+                if (playing) pause();
+                else resume();
             }
 
             @Override
@@ -364,7 +368,9 @@ public class PassiveAudioService extends Service {
         });
         // repeat-all: the whole point is looping relistens
         player.setOnCompletionListener(mp -> {
-            positions.edit().remove(track.episodeId).apply(); // finished → next relisten starts fresh
+            // finished → next relisten starts fresh. A 0 rather than a removal:
+            // the webview reads it as "cleared" and drops its own copy too
+            positions.edit().putLong(track.episodeId, 0).apply();
             startAt(index + 1);
         });
         player.setOnErrorListener((mp, what, extra) -> {
@@ -389,7 +395,7 @@ public class PassiveAudioService extends Service {
         String ep = tracks.get(index).episodeId;
         long pos = currentPosition();
         long dur = duration();
-        if (dur > 0 && pos > dur - RESUME_TAIL_MS) positions.edit().remove(ep).apply();
+        if (dur > 0 && pos > dur - RESUME_TAIL_MS) positions.edit().putLong(ep, 0).apply();
         else if (pos > RESUME_MIN_MS) positions.edit().putLong(ep, pos).apply();
     }
 

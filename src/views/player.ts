@@ -31,11 +31,14 @@
 // an episode watched from the sittings this player records (viewtime.ts),
 // once play time passes its activation fraction.
 
+import { markSkippedForCleanup } from "../cleanup";
+import { noteArrival, recordChoice, recordSkip } from "../choice";
+import { nextUp, noteSkipped, refreshUpNext } from "../upnext";
 import { Capacitor } from "@capacitor/core";
 import type { PluginListenerHandle } from "@capacitor/core";
 import { Directory, Encoding, Filesystem } from "@capacitor/filesystem";
 import { api, ApiError } from "../api";
-import { PassiveAudio } from "../audio";
+import { PassiveAudio, VideoSession } from "../audio";
 import { createGlossPopup } from "../gloss-popup";
 import type { KeywordInfo } from "../gloss-popup";
 import { NO_CONFIRM } from "../lists";
@@ -63,7 +66,7 @@ import {
 } from "../paint";
 import type { GrammarLists, ListSnapshot, PaintLists, PhraseLists } from "../paint";
 import { segsNode, tokenSpan } from "../prep-render";
-import { epLabel, nextEpisode } from "../series";
+import { epLabel } from "../series";
 import {
   autoplayNext,
   cachePrep,
@@ -85,7 +88,9 @@ import {
   loadLocalTranscript,
   refreshSidecars,
   sidecarsOutdated,
+  pullSavedPositions,
   savePosition,
+  savePositionLocal,
 } from "../video";
 import { downloadStatus } from "../downloads";
 import type {
@@ -587,12 +592,15 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
   const playBtn = el("button", "pv", "▶") as HTMLButtonElement;
   const prevBtn = el("button", "pv", "⏮") as HTMLButtonElement;
   const nextBtn = el("button", "pv", "⏭") as HTMLButtonElement;
+  // skip the whole video and roll on to the next one (not the cue jump above)
+  const skipBtn = el("button", "pv skip", "⏩") as HTMLButtonElement;
+  skipBtn.title = "skip this video — play the next one";
   const speedBtn = el("button", "pv", "1×") as HTMLButtonElement;
   const ccBtn = el("button", "pv", "cc") as HTMLButtonElement;
   const rubyBtn = el("button", "pv on", "あ") as HTMLButtonElement;
   const subBtn = el("button", "pv", "Aa") as HTMLButtonElement;
   const fsBtn = el("button", "pv", "⛶") as HTMLButtonElement;
-  btnRow.append(audioBtn, prevBtn, playBtn, nextBtn, speedBtn, ccBtn, rubyBtn, subBtn, fsBtn);
+  btnRow.append(audioBtn, prevBtn, playBtn, nextBtn, skipBtn, speedBtn, ccBtn, rubyBtn, subBtn, fsBtn);
 
   // --- subtitle settings: size / height / highlight tier (Aa toggles) -----
   const applySubPrefs = () => {
@@ -988,11 +996,13 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
     status.textContent = "⚠ playback failed — re-download the video from the queue screen";
   });
 
-  // --- series: up next --------------------------------------------------------
-  // When a box-set episode ends, offer the next one (series.ts order) with a
-  // countdown when it's already on the phone — back-to-back watching without
-  // a trip through the queue. Watched follows from play time server-side,
-  // so the card only navigates.
+  // --- up next ------------------------------------------------------------------
+  // When anything ends, offer what follows (upnext.ts — the next episode of
+  // a box set, or for a standalone video the next ready one in the server's
+  // order) with a countdown when it's already on the phone: back-to-back
+  // watching without a trip through the queue. The ⏩ button does the same
+  // at any moment. Watched follows from play time server-side, so both only
+  // navigate.
   const upnext = el("div", "upnext");
   upnext.hidden = true;
   stage.appendChild(upnext);
@@ -1005,15 +1015,18 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
   video.addEventListener("ended", () => {
     recorder.split(); // the sitting reaches the server before the up-next card
     const jobs = getCachedJobs()?.jobs ?? [];
-    const next = nextEpisode(jobs, episodeId);
+    const next = nextUp(jobs, episodeId);
     upnext.textContent = "";
     if (!next) return;
     const downloaded = !!getVideoRecord(next.episode_id);
     upnext.appendChild(el("div", "muted", "up next"));
-    upnext.appendChild(el("div", "upnext-title", `${epLabel(next)} · ${next.title || next.episode_id}`));
+    upnext.appendChild(
+      el("div", "upnext-title", next.series ? `${epLabel(next)} · ${next.title || next.episode_id}` : next.title || next.episode_id),
+    );
     const row = el("div", "btnrow");
     const go = () => {
       hideUpnext();
+      noteArrival("auto"); // rolled on — the next video was not picked from a list
       location.hash = `#/player/${encodeURIComponent(next.episode_id)}`;
     };
     if (downloaded) {
@@ -1040,17 +1053,63 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
     }
   });
   video.addEventListener("play", hideUpnext);
+  skipBtn.addEventListener("click", () => {
+    const jobs = getCachedJobs()?.jobs ?? [];
+    noteSkipped(episodeId); // not offered again this session
+    markSkippedForCleanup(episodeId); // …and cleared with tomorrow's sweep
+    const next = nextUp(jobs, episodeId);
+    const target = next && getVideoRecord(next.episode_id) ? next : null;
+    recordSkip(episodeId, video.currentTime || 0, Number.isFinite(video.duration) ? video.duration : null, target?.episode_id ?? null);
+    video.pause();
+    recorder.split(); // what was watched reaches the server before moving on
+    flushSoon();
+    if (target) {
+      noteArrival("skip");
+      location.hash = `#/player/${encodeURIComponent(target.episode_id)}`;
+    } else {
+      location.hash = "#/queue"; // nothing ready on the phone — back to the list
+    }
+  });
+  // keep today's order fresh for the next roll-on (quiet; offline keeps the last)
+  void refreshUpNext();
+  // the first play of this visit is a pick: note what else was on offer
+  video.addEventListener("play", () => recordChoice(episodeId), { once: true });
 
   // --- position: deep-link > saved; save throttled, clear near the end ----
+  // The native audio service may have carried this episode on while the
+  // webview was paused or dead, so its store is re-read on open; the local
+  // copy places the video at once and the native one corrects it if it moved.
+  const pulled = pullSavedPositions();
   video.addEventListener("loadedmetadata", () => {
     scrub.max = String(video.duration || 0);
-    const t = startAt != null && Number.isFinite(startAt) ? startAt : getPosition(episodeId);
-    if (t != null && t > 0 && t < video.duration - 5) video.currentTime = t;
+    const deep = startAt != null && Number.isFinite(startAt);
+    const restore = (t: number | null | undefined): number => {
+      if (t == null || !(t > 0) || !(t < video.duration - 5)) return video.currentTime;
+      video.currentTime = t;
+      return t;
+    };
+    const local = deep ? startAt : getPosition(episodeId);
+    const placed = restore(local);
     updateClock();
+    if (deep) return;
+    void pulled.then(() => {
+      const t = getPosition(episodeId);
+      // only while the video still sits where the restore put it
+      if (t == null || t === local || audioMode) return;
+      if (Math.abs(video.currentTime - placed) > 3) return;
+      restore(t);
+      updateClock();
+    });
   });
 
   let lastSaved = 0;
   const savePos = () => {
+    // audio mode: the <video> is parked where the handoff left it — the
+    // position that counts is the service's (which keeps its own native copy)
+    if (audioMode) {
+      saveAudioPos();
+      return;
+    }
     if (!video.duration) return;
     // finished (or nearly): restart from the top next time
     if (video.currentTime > video.duration - 10) clearPosition(episodeId);
@@ -1099,16 +1158,62 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
   let audioMode = false;
   let audioListener: Promise<PluginListenerHandle> | null = null;
   let audioPosSec = 0; // last position tick from the service — anchors seekCue
+  // audio mode entered by a headphone "play" with the app off screen (the
+  // webview won't start a hidden video) — handed back when the app returns
+  let autoAudio = false;
+
+  let audioExiting = false; // exitAudio's own stop must not read as "service gone"
+  let audioSavedAt = 0;
+
+  /** Keep this side's resume point on the audio position, so the queue's
+      resume bar and the next open agree with what was heard. */
+  const saveAudioPos = () => {
+    if (!(audioPosSec > 5)) return;
+    if (video.duration && audioPosSec > video.duration - 10) return; // the service clears a finished track
+    savePositionLocal(episodeId, audioPosSec);
+  };
+
+  /** Put the <video> where the audio got to. */
+  const landVideoAt = (posSec: number) => {
+    if (!Number.isFinite(posSec) || !(posSec > 0)) return;
+    // also the saved point: a video whose metadata is still loading restores from it
+    if (!video.duration || posSec < video.duration - 10) savePositionLocal(episodeId, posSec);
+    video.currentTime = posSec;
+    if (!scrubbing) scrub.value = String(posSec);
+    updateClock(posSec);
+  };
+
+  const dropAudioListener = () => {
+    const l = audioListener;
+    audioListener = null;
+    if (l) void l.then((h) => h.remove());
+  };
 
   const attachAudioListener = () => {
+    dropAudioListener();
     audioListener = PassiveAudio.addListener("state", (s) => {
-      if (!audioMode) return;
+      if (!audioMode || audioExiting) return;
+      if (!s.running) {
+        // the service stopped underneath us (notification swiped away, a
+        // stop from the lock screen): back to video, paused, where it ended
+        dropAudioListener();
+        autoAudio = false;
+        setAudioMode(false);
+        playBtn.textContent = "▶";
+        landVideoAt(audioPosSec);
+        return;
+      }
+      if (s.episodeId && s.episodeId !== episodeId) return; // not our track
       playBtn.textContent = s.playing ? "⏸" : "▶";
-      if (s.positionMs != null) {
+      if (s.positionMs != null && s.positionMs > 0) {
         audioPosSec = s.positionMs / 1000;
         if (!scrubbing) {
           scrub.value = String(audioPosSec);
           updateClock(audioPosSec);
+        }
+        if (Math.abs(audioPosSec - audioSavedAt) > 5) {
+          audioSavedAt = audioPosSec;
+          saveAudioPos();
         }
       }
     });
@@ -1121,6 +1226,8 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
       ? "playing as background audio — tap for video"
       : "listen as background audio (screen off)";
     root.classList.toggle("audio-mode", on);
+    // the passive-audio service has its own session while it plays
+    if (on) void VideoSession.release().catch(() => {});
     status.textContent = on ? "🎧 audio mode — keeps playing with the screen off" : "";
   };
 
@@ -1154,20 +1261,29 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
     }
   };
 
-  const exitAudio = async () => {
-    let posSec = video.currentTime;
+  // keepPaused: come back paused if the service was paused (the automatic
+  // return from a headphone-button handoff); the 🎧 button always resumes
+  const exitAudio = async (keepPaused = false) => {
+    // the last position heard, unless the service can still say better —
+    // never the <video>'s own, which is parked at the handoff point
+    let posSec = audioPosSec > 0 ? audioPosSec : video.currentTime;
+    let resume = true;
+    autoAudio = false;
+    audioExiting = true;
     try {
       const st = await PassiveAudio.getState();
-      if (st.positionMs != null && st.positionMs > 0) posSec = st.positionMs / 1000;
-      await PassiveAudio.stop();
+      const ours = st.running && (!st.episodeId || st.episodeId === episodeId);
+      if (ours && st.positionMs != null && st.positionMs > 0) posSec = st.positionMs / 1000;
+      if (keepPaused && !st.playing) resume = false;
+      if (ours) await PassiveAudio.stop();
     } catch {
-      /* nothing playing — just fall back to the video's own position */
+      /* nothing playing — the last heard position stands */
     }
-    void (await audioListener)?.remove();
-    audioListener = null;
+    dropAudioListener();
     setAudioMode(false);
-    if (Number.isFinite(posSec) && posSec > 0) video.currentTime = posSec;
-    void video.play().catch(() => {});
+    audioExiting = false;
+    landVideoAt(posSec);
+    if (resume) void video.play().catch(() => {});
   };
 
   audioBtn.addEventListener("click", () => void (audioMode ? exitAudio() : enterAudio()));
@@ -1179,6 +1295,11 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
       if (!audioMode && s.running && s.episodeId === episodeId) {
         setAudioMode(true);
         playBtn.textContent = s.playing ? "⏸" : "▶";
+        if (s.positionMs != null && s.positionMs > 0) {
+          audioPosSec = s.positionMs / 1000;
+          scrub.value = String(audioPosSec);
+          updateClock(audioPosSec);
+        }
         attachAudioListener();
       }
     })
@@ -1207,6 +1328,35 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
     playBtn.textContent = "▶";
     savePos();
   });
+
+  // --- headphone / bluetooth buttons: the webview <video> has no Android
+  // media session, so mirror the player's state into a native one and take
+  // its play/pause presses back (audio mode uses the service's session).
+  const native = Capacitor.isNativePlatform();
+  let sessionClosed = false; // route-away: the teardown's own pause must not reopen it
+  const syncSession = () => {
+    if (!native || sessionClosed || audioMode || !video.currentSrc) return;
+    void VideoSession.update({
+      playing: !video.paused && !video.ended,
+      positionMs: Math.floor(video.currentTime * 1000),
+      durationMs: Number.isFinite(video.duration) ? Math.floor(video.duration * 1000) : -1,
+      speed: video.playbackRate,
+      title: title || episodeId,
+    }).catch(() => {});
+  };
+  for (const ev of ["play", "pause", "seeked", "ratechange", "loadedmetadata", "ended"])
+    video.addEventListener(ev, syncSession);
+  const sessionListener = native
+    ? VideoSession.addListener("action", ({ action }) => {
+        if (audioMode) return;
+        if (action === "pause") video.pause();
+        else if (document.hidden) {
+          // screen off / another app in front: the webview pauses a hidden
+          // video the moment it starts, so play on as background audio
+          void enterAudio().then(() => (autoAudio = audioMode));
+        } else if (video.paused) void video.play().catch(() => {});
+      })
+    : null;
 
   // prev/next anchor on the last cue that *started* (works in gaps too); in
   // audio mode the anchor is the service's last position tick and the seek
@@ -1290,7 +1440,8 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
     if (document.hidden) {
       savePos();
       recorder.checkpoint(); // Android may kill the webview while we're away
-    } else if (!video.paused) void acquireWake(); // the lock drops when backgrounded
+    } else if (autoAudio && audioMode) void exitAudio(true); // back on screen: video again
+    else if (!video.paused) void acquireWake(); // the lock drops when backgrounded
   };
   document.addEventListener("visibilitychange", onVisibility);
 
@@ -1306,7 +1457,12 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
     video.removeAttribute("src");
     video.load();
     releaseWake();
-    if (audioListener) void audioListener.then((h) => h.remove());
+    dropAudioListener();
+    sessionClosed = true;
+    if (sessionListener) {
+      void sessionListener.then((h) => h.remove());
+      void VideoSession.release().catch(() => {});
+    }
     document.removeEventListener("visibilitychange", onVisibility);
     window.removeEventListener("resize", onResize);
   };
