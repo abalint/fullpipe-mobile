@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/w_c"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:background="@drawable/widget_card_bg" android:clipToOutline="true"
+    android:gravity="center_vertical" android:orientation="horizontal" android:padding="8dp">
+    <FrameLayout android:id="@+id/w_c_pic"
+        android:layout_width="116dp" android:layout_height="66dp"
+        android:layout_marginEnd="10dp"
+        android:background="@drawable/widget_thumb_bg" android:clipToOutline="true">
+        <ImageView android:id="@+id/w_c_img"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:scaleType="centerCrop" android:importantForAccessibility="no" />
+        <TextView android:id="@+id/w_c_badge"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_gravity="bottom|end" android:layout_margin="4dp"
+            android:background="@drawable/widget_pill_bg"
+            android:paddingStart="6dp" android:paddingEnd="6dp"
+            android:singleLine="true" android:textColor="#FFFFFFFF" android:textSize="10sp" />
+    </FrameLayout>
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+        android:layout_weight="1" android:orientation="vertical">
+        <TextView android:id="@+id/w_c_kind"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:singleLine="true" android:ellipsize="end"
+            android:textColor="@color/widget_accent" android:textSize="11sp" android:textStyle="bold" />
+        <TextView android:id="@+id/w_c_title"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:maxLines="3" android:ellipsize="end" android:lineSpacingExtra="1dp"
+            android:textColor="@color/widget_fg" android:textSize="14sp" />
+    </LinearLayout>
+</LinearLayout>

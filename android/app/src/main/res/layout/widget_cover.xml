@@ -13,7 +13,4 @@
     <FrameLayout android:id="@+id/w_static"
         android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
         android:visibility="gone" />
-    <LinearLayout android:id="@+id/w_shows"
-        android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:orientation="vertical" />
 </LinearLayout>

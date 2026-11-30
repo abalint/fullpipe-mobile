@@ -24,16 +24,37 @@
     <FrameLayout android:id="@+id/w_gap"
         android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1"
         android:visibility="gone" />
-    <ImageView android:id="@+id/w_clips"
-        android:layout_width="48dp" android:layout_height="48dp" android:padding="12dp"
-        android:background="@drawable/widget_row_bg" android:src="@drawable/ic_w_clips"
-        android:tint="@color/widget_fg" android:contentDescription="クリップ" />
-    <ImageView android:id="@+id/w_watch"
-        android:layout_width="48dp" android:layout_height="48dp" android:padding="12dp"
-        android:background="@drawable/widget_row_bg" android:src="@drawable/ic_w_watch"
-        android:tint="@color/widget_fg" android:contentDescription="次の動画" />
-    <ImageView android:id="@+id/w_news"
-        android:layout_width="48dp" android:layout_height="48dp" android:padding="12dp"
-        android:background="@drawable/widget_row_bg" android:src="@drawable/ic_w_news"
-        android:tint="@color/widget_fg" android:contentDescription="ニュース" />
+    <LinearLayout android:id="@+id/w_clips"
+        android:layout_width="54dp" android:layout_height="48dp"
+        android:background="@drawable/widget_row_bg" android:gravity="center"
+        android:orientation="vertical" android:contentDescription="クリップ">
+        <ImageView android:layout_width="22dp" android:layout_height="22dp"
+            android:src="@drawable/ic_w_clips" android:tint="@color/widget_fg"
+            android:importantForAccessibility="no" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="1dp" android:singleLine="true" android:text="クリップ"
+            android:textColor="@color/widget_muted" android:textSize="10sp" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/w_watch"
+        android:layout_width="54dp" android:layout_height="48dp"
+        android:background="@drawable/widget_row_bg" android:gravity="center"
+        android:orientation="vertical" android:contentDescription="動画">
+        <ImageView android:layout_width="22dp" android:layout_height="22dp"
+            android:src="@drawable/ic_w_watch" android:tint="@color/widget_fg"
+            android:importantForAccessibility="no" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="1dp" android:singleLine="true" android:text="動画"
+            android:textColor="@color/widget_muted" android:textSize="10sp" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/w_news"
+        android:layout_width="54dp" android:layout_height="48dp"
+        android:background="@drawable/widget_row_bg" android:gravity="center"
+        android:orientation="vertical" android:contentDescription="ニュース">
+        <ImageView android:layout_width="22dp" android:layout_height="22dp"
+            android:src="@drawable/ic_w_news" android:tint="@color/widget_fg"
+            android:importantForAccessibility="no" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="1dp" android:singleLine="true" android:text="ニュース"
+            android:textColor="@color/widget_muted" android:textSize="10sp" />
+    </LinearLayout>
 </LinearLayout>

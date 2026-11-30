@@ -66,6 +66,7 @@ public class WidgetPlugin extends Plugin {
         }
         WidgetStore.saveSnapshot(getContext(), snapshot);
         FullpipeWidget.refreshAll(getContext(), true);
+        FullpipeWidget.syncImages(getContext(), 90_000);
         call.resolve();
     }
 }

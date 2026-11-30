@@ -941,7 +941,14 @@ button.small.on { border-color: var(--accent); color: var(--accent); }
 /* --- Front page (the newsroom's edition) ---------------------------------- */
 .fp-bar .fp-day { font-weight: 600; min-width: 7.5em; text-align: center; }
 .fp-item { border-bottom: 1px solid var(--border); }
-.fp-head { padding: 10px 2px; cursor: pointer; }
+.fp-head { padding: 10px 2px; cursor: pointer; display: flex; gap: 10px;
+           align-items: flex-start; }
+.fp-words { flex: 1; min-width: 0; }
+.fp-thumb { flex: none; width: 112px; aspect-ratio: 16 / 9; object-fit: cover;
+            border-radius: 8px; background: var(--card); }
+.fp-item.opened:not(.open) .fp-thumb { opacity: .55; }
+.fp-item.open .fp-head { flex-direction: column-reverse; }
+.fp-item.open .fp-thumb { width: 100%; max-width: 560px; border-radius: 12px; }
 .fp-title { font-size: 1.02rem; line-height: 1.5; color: var(--accent);
             overflow-wrap: anywhere; }
 .fp-item.opened .fp-title { color: var(--muted); }   /* a visited link */

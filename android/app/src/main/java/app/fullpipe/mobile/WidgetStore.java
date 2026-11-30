@@ -37,10 +37,14 @@ final class WidgetStore {
     static final class Headline {
         String id, text, desk;
         boolean urgent;
+        int image = -1; // the server has a picture: 1 yes · 0 no · -1 not known
     }
 
     static final class Show {
         String id, title, sub;
+        String path = "", thumb = "";
+        long pos; // resume point, seconds
+        boolean audio;
     }
 
     static final class State {
@@ -50,6 +54,8 @@ final class WidgetStore {
         final List<PassiveAudioService.Track> tracks = new ArrayList<>();
         float speed = 1f;
         int clips;
+        String clipPath = "";
+        String serverUrl = "", token = "";
         int todayMin = -1; // -1: nothing known for today
         int tick;
     }
@@ -88,10 +94,16 @@ final class WidgetStore {
         if (snap == null) return st;
         st.synced = true;
         st.clips = snap.optInt("clips", 0);
+        st.clipPath = snap.optString("clipPath", "");
+        JSONObject server = snap.optJSONObject("server");
+        if (server != null) {
+            st.serverUrl = server.optString("url", "");
+            st.token = server.optString("token", "");
+        }
         String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
         if (today.equals(snap.optString("day"))) st.todayMin = snap.optInt("todaySecs", 0) / 60;
 
-        JSONObject listen = snap.optJSONObject("listen");
+        JSONObject listen = snap.optJSONObject("audio");
         if (listen != null) {
             st.speed = (float) listen.optDouble("speed", 1.0);
             JSONArray ts = listen.optJSONArray("tracks");
@@ -110,6 +122,10 @@ final class WidgetStore {
             show.id = s.optString("id");
             show.title = s.optString("title");
             show.sub = s.optString("sub");
+            show.path = s.optString("path", "");
+            show.thumb = s.optString("thumb", "");
+            show.pos = s.optLong("pos", 0);
+            show.audio = s.optBoolean("audio");
             st.shows.add(show);
         }
 
@@ -125,6 +141,15 @@ final class WidgetStore {
                 && live.optString("at", "").compareTo(snap.optString("at", "")) > 0;
         JSONArray items = useLive ? live.optJSONArray("items")
                 : appNews != null ? appNews.optJSONArray("items") : null;
+        // which stories have a picture: whichever side has heard so
+        Set<String> pictured = new HashSet<>();
+        for (JSONObject side : new JSONObject[]{live, appNews}) {
+            JSONArray arr = side != null ? side.optJSONArray("items") : null;
+            for (int i = 0; arr != null && i < arr.length(); i++) {
+                JSONObject it = arr.optJSONObject(i);
+                if (it != null && it.optBoolean("image")) pictured.add(it.optString("id"));
+            }
+        }
         for (int i = 0; items != null && i < items.length(); i++) {
             JSONObject it = items.optJSONObject(i);
             if (it == null || seen.contains(it.optString("id"))) continue;
@@ -133,21 +158,23 @@ final class WidgetStore {
             h.text = it.optString("headline");
             h.desk = it.optString("desk");
             h.urgent = it.optBoolean("urgent");
+            h.image = pictured.contains(h.id) ? 1 : it.isNull("image") ? -1 : 0;
             if (!h.text.isEmpty()) st.news.add(h);
         }
         return st;
     }
 
-    /** The Listen queue as the widget's play button starts it: the snapshot's
-        playlist, picked up at the episode the queue last had loaded. */
-    static PassiveAudioService.Load listenLoad(Context ctx) {
+    /** What the widget's play button starts: the watch queue's audio
+        content (the snapshot's playlist), picked up at the episode last
+        loaded. Active listening — logged as watching, like the player's 🎧. */
+    static PassiveAudioService.Load audioLoad(Context ctx) {
         State st = load(ctx);
         List<PassiveAudioService.Track> tracks = new ArrayList<>();
         for (PassiveAudioService.Track t : st.tracks) {
             if (new java.io.File(t.path).canRead()) tracks.add(t);
         }
         if (tracks.isEmpty()) return null;
-        return new PassiveAudioService.Load(tracks, resumeIndex(ctx, tracks), st.speed, 0, "listen");
+        return new PassiveAudioService.Load(tracks, resumeIndex(ctx, tracks), st.speed, 0, "watch");
     }
 
     static int resumeIndex(Context ctx, List<PassiveAudioService.Track> tracks) {
@@ -198,11 +225,12 @@ final class WidgetStore {
                 String label = it.isNull("desk_label") ? "" : it.optString("desk_label");
                 h.put("desk", label.isEmpty() ? it.optString("desk") : label);
                 h.put("urgent", it.optBoolean("urgent"));
+                h.put("image", it.isNull("image") ? JSONObject.NULL : it.optBoolean("image"));
                 (it.optBoolean("urgent") ? urgent : rest).put(h);
             }
             JSONArray out = new JSONArray();
-            for (int i = 0; i < urgent.length() && out.length() < 15; i++) out.put(urgent.get(i));
-            for (int i = 0; i < rest.length() && out.length() < 15; i++) out.put(rest.get(i));
+            for (int i = 0; i < urgent.length() && out.length() < 40; i++) out.put(urgent.get(i));
+            for (int i = 0; i < rest.length() && out.length() < 40; i++) out.put(rest.get(i));
             JSONObject live = new JSONObject();
             live.put("date", edition.optString("date", ""));
             live.put("at", new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US) {

@@ -249,6 +249,9 @@ export interface EditionItem {
   blocks: number;
   chars: number;
   known_share: number;
+  /** The server has a picture for the item (GET /thumb/<id>, tools.thumbs):
+      true · false · null/absent = not looked for yet. */
+  image?: boolean | null;
   added_at: string;
   /** set when the server re-published the item (a correction) */
   updated_at?: string;

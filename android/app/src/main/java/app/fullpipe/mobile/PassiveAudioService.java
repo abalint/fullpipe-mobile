@@ -295,13 +295,14 @@ public class PassiveAudioService extends Service {
             pendingLoad = null;
             begin(load);
         } else if (ACTION_WIDGET_PLAY.equals(action)) {
-            if (!tracks.isEmpty()) {
-                toggle();
-            } else {
-                Load load = WidgetStore.listenLoad(this);
-                if (load != null) begin(load);
-                else stopPlayback(); // nothing on the phone to play
-            }
+            // the widget's ▶ is active listening: the watch queue's audio
+            // content. Whatever is playing it pauses; a paused passive
+            // (Listen tab) queue is replaced, not resumed.
+            Load load = playing || (!tracks.isEmpty() && "watch".equals(logKind))
+                    ? null : WidgetStore.audioLoad(this);
+            if (load != null) begin(load);
+            else if (!tracks.isEmpty()) toggle();
+            else stopPlayback(); // nothing on the phone to play
         } else if (ACTION_TOGGLE.equals(action)) {
             toggle();
         } else if (ACTION_NEXT.equals(action)) {

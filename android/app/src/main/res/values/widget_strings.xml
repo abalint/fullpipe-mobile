@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_name">fullPipe</string>
-    <string name="widget_description">聴く・ニュース・クリップ・次の動画 — the listen button, today\'s headlines, clips and what is ready to watch.</string>
+    <string name="widget_description">今日のダッシュボード — a feed of what is ready to watch, today\'s headlines and clips, with a play button for audio.</string>
 </resources>

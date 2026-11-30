@@ -1,3 +1,4 @@
+import { Capacitor } from "@capacitor/core";
 // Front-page bundles: the newsroom's counterpart to pages.ts. An edition
 // (GET /frontpage) is the day's ordered list of items; each item stages three
 // small JSON artifacts (block structure, tokenized sentence track, per-item
@@ -81,6 +82,34 @@ export async function downloadNews(ep: string): Promise<NewsRecord> {
   return rec;
 }
 
+// --- pictures ------------------------------------------------------------------
+// An item the server has a picture for (`image`, tools.thumbs) shows it beside
+// its headline. Kept on the phone like the bundle, so the page looks the same
+// offline; until it is here the <img> reads it straight off the server.
+
+const thumbKey = (ep: string) => `fp.news.thumb.${ep}`;
+
+async function downloadThumb(ep: string): Promise<void> {
+  const path = `news/${ep}.thumb.jpg`;
+  await download(api.newsThumbUrl(ep), path);
+  localStorage.setItem(thumbKey(ep), path);
+}
+
+/** The picture's address for an <img>, or null when the item has none. */
+export async function newsThumbSrc(row: Pick<EditionItem, "id" | "image">): Promise<string | null> {
+  if (!row.image) return null;
+  const path = localStorage.getItem(thumbKey(row.id));
+  if (path) {
+    try {
+      const { uri } = await Filesystem.getUri({ path, directory: Directory.Data });
+      return Capacitor.convertFileSrc(uri);
+    } catch {
+      /* no native filesystem — fall through to the server */
+    }
+  }
+  return api.newsThumbUrl(row.id);
+}
+
 export interface NewsBundle {
   doc: NewsDoc;
   transcript: TranscriptDoc;
@@ -113,6 +142,13 @@ export async function prefetchEdition(items: EditionItem[]): Promise<number> {
   for (const it of items) {
     const rec = getNewsRecord(it.id);
     if (isDismissed(it)) continue; // swiped away — not worth the bytes
+    if (it.image && !localStorage.getItem(thumbKey(it.id))) {
+      try {
+        await downloadThumb(it.id);
+      } catch {
+        /* best-effort: the row falls back to the server's copy */
+      }
+    }
     if (rec && !(it.updated_at && it.updated_at > rec.at)) continue;
     try {
       await downloadNews(it.id);

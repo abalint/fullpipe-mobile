@@ -31,7 +31,7 @@
 // pulled in the background after the list loads (news.ts), so a page synced
 // over the morning wifi reads without the server.
 
-import { WIDGET_ARTICLE_KEY } from "../widget";
+import { wantedArticle } from "../widget";
 import { sweepDone } from "../cleanup";
 import { noteSurface } from "../choice";
 import { api, ApiError } from "../api";
@@ -48,6 +48,7 @@ import {
   loadNews,
   markNewsOpened,
   openedNews,
+  newsThumbSrc,
   prefetchEdition,
   readProgress,
   setDismissed,
@@ -492,6 +493,8 @@ export function frontView(dateArg?: string): HTMLElement {
     // marks made before this reopen and never sent (app killed mid-debounce)
     if (pendingTapCount(row.id)) scheduleTapSync(row.id);
     void livePaint(item);
+    // the article a widget headline asked for: at the top once its text is in
+    if (wantedArticle() === row.id) wrap.scrollIntoView?.({ block: "start" });
     track();
   }
 
@@ -581,7 +584,8 @@ export function frontView(dateArg?: string): HTMLElement {
     const gone = isDismissed(row);
     if (gone) wrap.classList.add("dismissed");
     const head = el("div", "fp-head");
-    head.appendChild(el("div", "fp-title", row.headline));
+    const words = el("div", "fp-words");
+    words.appendChild(el("div", "fp-title", row.headline));
     const meta = el("div", "fp-meta");
     if (row.urgent) meta.appendChild(el("span", "chip fp-urgent", "重要"));
     meta.appendChild(el("span", "chip fp-desk", row.desk_label || row.desk));
@@ -595,7 +599,21 @@ export function frontView(dateArg?: string): HTMLElement {
       });
       meta.appendChild(back);
     }
-    head.appendChild(meta);
+    words.appendChild(meta);
+    head.appendChild(words);
+    // the story's picture, when its source had one (tools.thumbs)
+    if (row.image) {
+      const pic = el("img", "fp-thumb") as HTMLImageElement;
+      pic.loading = "lazy";
+      pic.decoding = "async";
+      pic.alt = "";
+      pic.addEventListener("error", () => pic.remove());
+      head.appendChild(pic);
+      void newsThumbSrc(row).then((src) => {
+        if (src) pic.src = src;
+        else pic.remove();
+      });
+    }
     const body = el("div", "fp-body");
     body.hidden = true;
     head.addEventListener("click", () => {
@@ -615,7 +633,12 @@ export function frontView(dateArg?: string): HTMLElement {
   }
 
   function render(edition: Edition, note = ""): void {
-    // rebuilding the list drops every open item: bank the clock first
+    // rebuilding the list drops every open item: bank the clock first — and
+    // note which were open, to open them again below. (The page renders
+    // twice on a visit — the cached edition, then the server's — and the
+    // second pass used to close the article a widget headline had just
+    // opened, while its bundle was still loading.)
+    const wasOpen = [...list.querySelectorAll<HTMLElement>(".fp-item.open")].map((n) => n.dataset.id);
     active?.recorder.close();
     active = null;
     for (const it of open.values()) it.popup.el.remove();
@@ -645,15 +668,20 @@ export function frontView(dateArg?: string): HTMLElement {
     for (const row of edition.items)
       if (showHidden || !isDismissed(row)) list.appendChild(rowNode(row, opened));
     paintProgress();
-    // a widget headline was tapped: open that article (once)
-    const want = sessionStorage.getItem(WIDGET_ARTICLE_KEY);
-    const target = want
-      ? [...list.querySelectorAll<HTMLElement>(".fp-item")].find((n) => n.dataset.id === want)
-      : undefined;
-    if (target) {
-      sessionStorage.removeItem(WIDGET_ARTICLE_KEY);
-      target.querySelector<HTMLElement>(".fp-head")?.click();
-      target.scrollIntoView?.({ block: "start" });
+    // a widget headline was tapped: open that article
+    const want = wantedArticle();
+    const rows = [...list.querySelectorAll<HTMLElement>(".fp-item")];
+    const target = want ? rows.find((n) => n.dataset.id === want) : undefined;
+    for (const n of rows)
+      if (n === target || wasOpen.includes(n.dataset.id)) n.querySelector<HTMLElement>(".fp-head")?.click();
+    // …and bring it to the top — once the list is laid out (the first pass is
+    // built before the view is on the page, where scrolling does nothing)
+    const show = target ?? rows.find((n) => n.dataset.id === wasOpen[0]);
+    if (show) {
+      show.scrollIntoView?.({ block: "start" });
+      requestAnimationFrame(() => {
+        if (show.isConnected) show.scrollIntoView?.({ block: "start" });
+      });
     }
   }
 

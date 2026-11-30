@@ -63,6 +63,12 @@
                 android:resource="@xml/fullpipe_widget_info" />
         </receiver>
 
+        <!-- the widget's card pictures, read by the launcher (WidgetImages) -->
+        <provider
+            android:name=".WidgetImageProvider"
+            android:authorities="${applicationId}.widgetimg"
+            android:exported="true" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

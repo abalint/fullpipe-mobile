@@ -223,6 +223,8 @@ export const api = {
   getFrontpage: (date?: string) =>
     request<Edition>(`/frontpage${date ? `?date=${encodeURIComponent(date)}` : ""}`),
   newsUrl: (id: string) => `${base()}/news/${encodeURIComponent(id)}`,
+  // the item's picture (tools.thumbs; media auth — it is an <img> src too)
+  newsThumbUrl: (id: string) => withToken(`${base()}/thumb/${encodeURIComponent(id)}`),
   // the order autoplay / skip roll through the ready standalone videos in
   getUpNext: () => request<UpNext>("/upnext"),
   // one behaviour event (what was picked, and what else was on offer)

@@ -380,3 +380,38 @@ describe("prefetch", () => {
     expect(await prefetchEdition(EDITION.items)).toBe(0); // A already here, B still fails
   });
 });
+
+describe("a widget headline", () => {
+  it("opens its article and keeps it open when the server's edition replaces the cached one", async () => {
+    stageItem();
+    serveEdition(EDITION);
+    (await mount()).remove(); // an earlier visit: the edition is cached
+    // the server's copy differs from the cached one (as it does once a picture is found)
+    serveEdition({ ...EDITION, items: EDITION.items.map((it) => ({ ...it, image: true })) });
+    sessionStorage.setItem("fp.front.open", `${Date.now()}|${A}`);
+    const view = await mount();
+    await vi.waitFor(() => {
+      if (!view.querySelector(".fp-thumb")) throw new Error("server edition not rendered yet");
+    });
+    await vi.waitFor(() => {
+      if (!view.querySelector(".fp-block")) throw new Error("article not open");
+    });
+    expect(view.querySelector(`.fp-item[data-id="${A}"]`)!.classList.contains("open")).toBe(true);
+
+    // one tap can build the page twice; the second page opens the article too
+    view.remove();
+    const again = await mount();
+    await vi.waitFor(() => {
+      if (!again.querySelector(".fp-block")) throw new Error("article not open on the rebuilt page");
+    });
+  });
+});
+
+describe("newsThumbSrc", () => {
+  it("is the server's picture for an item that has one, nothing otherwise", async () => {
+    const { newsThumbSrc } = await import("./news");
+    expect(await newsThumbSrc({ id: "news_x", image: false })).toBeNull();
+    expect(await newsThumbSrc({ id: "news_x" })).toBeNull();
+    expect(await newsThumbSrc({ id: "news_x", image: true })).toContain("/thumb/news_x");
+  });
+});

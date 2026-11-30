@@ -49,6 +49,11 @@ export function localClips(): { count: number; at: string | null } {
   return { count: Object.keys(localIndex()).length, at: localStorage.getItem(AT_KEY) };
 }
 
+/** The mp4 of every clip on the phone (paths in the app's data directory). */
+export function localClipPaths(): string[] {
+  return Object.values(localIndex());
+}
+
 // --- 👎 -----------------------------------------------------------------------
 
 export function flaggedClips(): Set<string> {
