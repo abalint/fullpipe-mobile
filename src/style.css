@@ -33,21 +33,42 @@ body {
   line-height: 1.7;
   display: flex; flex-direction: column;
 }
+body { padding-bottom: env(safe-area-inset-bottom); }
+/* top bar: the ☰ that opens the menu drawer, and the name of the tab you're on */
+.topbar {
+  flex: none; display: flex; align-items: center; gap: 4px;
+  padding: env(safe-area-inset-top) 4px 0; background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+.menu-btn {
+  display: flex; align-items: center; justify-content: center;
+  width: 44px; height: 40px; border: 0; background: none; color: var(--fg); padding: 0;
+}
+.topbar-title { font-size: .9rem; font-weight: 600; color: var(--muted); }
 main#outlet {
   flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch;
-  padding: 16px; padding-top: calc(16px + env(safe-area-inset-top));
+  padding: 16px;
   max-width: 720px; width: 100%; margin-inline: auto;
 }
+/* the menu drawer: slides in from the left over a dimmed page. Above the
+   ambience sheet (50); the manga reader (30) covers the top bar, so it can't
+   be opened from there. */
+.menu-backdrop { position: fixed; inset: 0; z-index: 59; background: rgba(0,0,0,.45); }
+.menu-backdrop[hidden] { display: none; }
 nav {
-  display: flex; border-top: 1px solid var(--border); background: var(--card);
-  padding-bottom: env(safe-area-inset-bottom);
+  position: fixed; top: 0; bottom: 0; left: 0; z-index: 60;
+  width: min(72vw, 260px); display: flex; flex-direction: column;
+  padding: calc(12px + env(safe-area-inset-top)) 0 calc(12px + env(safe-area-inset-bottom));
+  background: var(--card); border-right: 1px solid var(--border);
+  overflow-y: auto; transform: translateX(-100%); visibility: hidden;
+  transition: transform .18s ease-out, visibility 0s .18s;
 }
+body.menu-open nav { transform: none; visibility: visible; transition-delay: 0s; }
 nav a {
-  flex: 1; text-align: center; padding: 12px 0; color: var(--muted);
-  text-decoration: none; font-size: .75rem; /* seven tabs since the front page */
-  white-space: nowrap;
+  padding: 14px 22px; color: var(--fg); text-decoration: none; font-size: 1rem;
+  border-left: 3px solid transparent;
 }
-nav a.active { color: var(--accent); font-weight: 600; }
+nav a.active { color: var(--accent); font-weight: 600; border-left-color: var(--accent); }
 
 h1 { font-size: 1.25rem; margin: 0 0 4px; }
 h2 { font-size: 1rem; color: var(--muted); margin: 28px 0 10px;
@@ -113,7 +134,7 @@ h2 button { margin-left: 8px; vertical-align: middle; padding: 4px 10px;
             font-size: .8rem; border-radius: 8px; }
 .btnrow { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
 
-input {
+input, .field select {
   font: inherit; width: 100%; padding: 10px 12px; border-radius: 10px;
   border: 1px solid var(--border); background: var(--card); color: var(--fg);
 }
@@ -261,7 +282,7 @@ input {
 .chip.genre { margin-left: 6px; background: color-mix(in srgb, var(--hl) 70%, transparent);
   color: var(--fg); }
 
-/* Now-playing strip: sits above the bottom nav on every tab while the
+/* Now-playing strip: sits along the bottom edge on every tab while the
    background audio service is running, except where that episode is already
    on screen (its player, the Listen tab). Tap the title → the video. */
 .nowplaying {
@@ -721,10 +742,10 @@ button.pv.on { border-color: var(--accent); color: var(--accent); }
 .reader-view.no-hl .posts .w.hl-sk { background: none; }
 button.more { display: block; margin: 12px auto 24px; }
 
-/* the shared gloss card, pinned above the bottom nav on scrolling pages
+/* the shared gloss card, pinned to the bottom edge on scrolling pages
    (the player anchors it inside its stage instead) */
 .gloss-pop.fixed { position: fixed; left: 50%; transform: translateX(-50%);
-                   bottom: calc(64px + var(--nowplaying-h, 0px) + env(safe-area-inset-bottom));
+                   bottom: calc(16px + var(--nowplaying-h, 0px) + env(safe-area-inset-bottom));
                    width: min(92%, 480px); max-height: 45vh; z-index: 40; }
 
 /* --- series (box sets — series.ts) --------------------------------------------
@@ -890,7 +911,7 @@ button.more { display: block; margin: 12px auto 24px; }
 .mg-next.placed { bottom: auto; transform: none; } /* left/top set in code (manga.ts clampButton) */
 .mg-next.dragging { opacity: .85; border-color: var(--accent); }
 
-/* Ambience (views/ambience-panel.ts): the strip above the nav while a mix
+/* Ambience (views/ambience-panel.ts): the strip along the bottom while a mix
    plays, the ♫ buttons, and the sheet. The sheet sits above the manga
    reader (z-index 30) and its popup (40). */
 .ambstrip {
@@ -1006,3 +1027,34 @@ button.small.fp-hidden { margin-bottom: 4px; }
 .fp-videos .job { margin-bottom: 8px; }
 /* the player's skip-this-video button, set apart from the cue jumps */
 button.pv.skip { margin-left: 4px; }
+
+/* --- clips (views/clips.ts): the swipe feed --------------------------------------
+   One card per screen, snapping; the outlet gives up its padding and its own
+   scroll while the feed is in it. */
+main#outlet:has(.clips-view) { padding: 0;
+                               overflow: hidden; max-width: none; }
+.clips-view { height: 100%; overflow-y: auto; scroll-snap-type: y mandatory;
+              overscroll-behavior: contain; }
+.clips-status { padding: 24px 16px; color: var(--muted); }
+.clip-card { height: 100%; scroll-snap-align: start; scroll-snap-stop: always;
+             display: flex; flex-direction: column; justify-content: center;
+             max-width: 720px; margin-inline: auto; }
+.clip-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+             font-size: .8rem; color: var(--muted); }
+.clip-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.clip-why { flex: none; padding: 2px 8px; border-radius: 999px; background: var(--card);
+            color: var(--fg); font-weight: 600; }
+.clip-why.why-interest { background: var(--hl-int); }
+.clip-why.why-should_know { background: var(--hl-sk); }
+.clip-why.why-fade { color: var(--muted); font-weight: 400; }
+.clip-stage { position: relative; background: #000; flex: none; }
+.clip-stage video { display: block; width: 100%; aspect-ratio: 16 / 9; max-height: 70vh; }
+.clip-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px;
+            background: rgba(255, 255, 255, .2); }
+.clip-bar-fill { height: 100%; width: 0; background: var(--accent); }
+.clip-meaning { flex: none; padding: 6px 14px 12px; }
+.clip-meaning-body { margin-top: 6px; font-size: .9rem; line-height: 1.5; }
+.clip-context { margin-top: 4px; font-size: .8rem; }
+.clip-end { align-items: center; justify-content: center; gap: 12px; }
+.clip-stage.failed::after { content: attr(data-err); position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center; color: #ccc; font-size: .85rem; }

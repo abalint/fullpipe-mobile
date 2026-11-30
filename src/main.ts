@@ -1,4 +1,4 @@
-// App shell: hash router + bottom nav. Tabs: queue / news (the front page) /
+// App shell: hash router + the menu drawer (☰, top left). Tabs: queue / clips (the swipe feed) / news (the front page) /
 // listen / read (pages + manga) / journal / progress / settings; player, page
 // and manga routes carry an episode id, the front page an optional day.
 
@@ -15,6 +15,7 @@ import { statsView } from "./views/stats";
 import { journalView } from "./views/journal";
 import { confirmView } from "./views/confirm";
 import { wordListView } from "./views/wordlist";
+import { clipsView } from "./views/clips";
 import { flushOutbox, installAutoFlush } from "./sync";
 import { importListenLog, recoverOpenSegment } from "./viewtime";
 import { installShareTarget } from "./share";
@@ -27,15 +28,36 @@ import { ambienceStrip } from "./views/ambience-panel";
 
 const outlet = document.getElementById("outlet")!;
 
-// now-playing strip above the nav: a way back to the episode the background
+// the menu: the tabs live in a drawer that slides in from the left, opened by
+// the ☰ in the top bar; a tap on a tab, the backdrop or Escape closes it
+const menu = document.querySelector<HTMLElement>("nav")!;
+const menuBtn = document.getElementById("menu-btn")!;
+const menuBackdrop = document.getElementById("menu-backdrop")!;
+const topbarTitle = document.getElementById("topbar-title")!;
+function setMenu(open: boolean): void {
+  document.body.classList.toggle("menu-open", open);
+  menu.inert = !open;
+  menuBackdrop.hidden = !open;
+  menuBtn.setAttribute("aria-expanded", String(open));
+}
+menuBtn.addEventListener("click", () => setMenu(!document.body.classList.contains("menu-open")));
+menuBackdrop.addEventListener("click", () => setMenu(false));
+menu.addEventListener("click", (e) => {
+  if ((e.target as HTMLElement).closest("a")) setMenu(false);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") setMenu(false);
+});
+
+// now-playing strip along the bottom edge: a way back to the episode the background
 // audio service is playing from any other tab
-document.querySelector("nav")!.before(
+menuBackdrop.before(
   nowPlayingStrip(
     (ep) => getCachedJobs()?.jobs.find((j) => j.episode_id === ep)?.title,
   ),
 );
 // …and the ambience strip (background sound for reading) under it
-document.querySelector("nav")!.before(ambienceStrip());
+menuBackdrop.before(ambienceStrip());
 
 function route(): void {
   const hash = location.hash || "#/queue";
@@ -56,14 +78,20 @@ function route(): void {
   else if (view === "confirm") node = confirmView();
   else if (view === "list" && (arg === "interest" || arg === "should_know"))
     node = wordListView(arg);
+  else if (view === "clips") node = clipsView();
   else if (view === "settings") node = settingsView();
   else node = queueView();
 
   outlet.appendChild(node);
 
+  setMenu(false);
+  let current = "";
   document.querySelectorAll<HTMLAnchorElement>("nav a").forEach((a) => {
-    a.classList.toggle("active", hash.startsWith(a.getAttribute("href")!.split("/", 2).join("/")));
+    const on = hash.startsWith(a.getAttribute("href")!.split("/", 2).join("/"));
+    a.classList.toggle("active", on);
+    if (on) current = a.textContent ?? "";
   });
+  topbarTitle.textContent = current;
 }
 
 window.addEventListener("hashchange", route);

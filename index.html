@@ -7,9 +7,17 @@
   <title>fullPipe</title>
 </head>
 <body>
+  <header class="topbar">
+    <button id="menu-btn" class="menu-btn" type="button" aria-label="Menu" aria-expanded="false" aria-controls="menu">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </button>
+    <span id="topbar-title" class="topbar-title"></span>
+  </header>
   <main id="outlet"></main>
-  <nav>
+  <div id="menu-backdrop" class="menu-backdrop" hidden></div>
+  <nav id="menu" inert>
     <a href="#/queue">Queue</a>
+    <a href="#/clips">Clips</a>
     <a href="#/front">News</a>
     <a href="#/listen">Listen</a>
     <a href="#/pages">Read</a>

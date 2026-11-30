@@ -1,6 +1,6 @@
 // Now-playing strip: while the native passive-audio service is running (the
-// Listen tab's queue, or the player's 🎧 audio mode), a one-line bar above
-// the bottom nav names the episode coming out of the speaker and takes you
+// Listen tab's queue, or the player's 🎧 audio mode), a one-line bar along
+// the bottom edge names the episode coming out of the speaker and takes you
 // straight to it — tap the title to open its video in the player (which
 // picks the running audio session back up rather than restarting it), or
 // ⏯ to pause/resume without leaving the current tab. It hides on the views

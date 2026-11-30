@@ -647,7 +647,9 @@ export type ViewKind = "watch" | "listen" | "read" | "write";
 /** Where a sitting came from: recorded by the app (absent = app), typed in
     by hand on the Progress tab, or imported from the pre-app spreadsheet
     on the PC. Only manual entries can be deleted from the phone. */
-export type ViewSource = "app" | "manual" | "import";
+export type ViewSource = "app" | "manual" | "import" | "clip";
+// "clip" = a Clips-feed play (views/clips.ts): time watched and lines heard
+// again, but never progress through the source episode.
 
 /** One recorded playback session (MOBILE.md — viewing time). `secs` is
     wall-clock seconds spent actually playing: a rewound stretch counts
@@ -755,7 +757,55 @@ export type BehaviorEvent =
       /** what the player moved on to (null: nothing was next) */
       to: string | null;
       series: boolean;
+    }
+  | {
+      /** a clip left the screen in the Clips feed */
+      id: string;
+      kind: "clip";
+      episode_id: string;
+      at: string;
+      clip: string;
+      /** seconds it actually played, and whole loops completed */
+      secs: number;
+      loops: number;
+      dur: number;
+      /** the meaning was revealed */
+      opened: boolean;
     };
+
+/** One clip of the Clips feed (server tools/clips.py): ~30 s of an episode
+    around a line worth hearing again, with that window's tokenized lines
+    (`start`/`end` clip-relative, `at` episode time). */
+export interface Clip {
+  id: string; // "<episode_id>:<sentence_idx>"
+  episode_id: string;
+  sentence_idx: number;
+  title?: string | null;
+  series_title?: string | null;
+  start: number; // episode time the clip starts at
+  secs: number;
+  /** the word this clip is on screen for, and why */
+  focus: string;
+  why: "interest" | "should_know" | "pick" | "fade";
+  pick: {
+    lemma: string;
+    reading?: string | null;
+    english?: string | null;
+    notes?: string | null;
+    context?: string | null;
+  };
+  sentences: (TranscriptSentence & { at: number })[];
+  grammar_points?: Record<string, GrammarPoint>;
+  defs: Definitions;
+}
+
+/** GET /clips */
+export interface ClipFeed {
+  clips: Clip[];
+  pool: number;
+  lists: { interest: string[]; confirm: string[]; should_know: string[] };
+  at: string;
+}
 
 /** GET /upnext — the order the player rolls through the ready standalone
     videos in (server tools.engage.upnext): a randomised ranking, better bets

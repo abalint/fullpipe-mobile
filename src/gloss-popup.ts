@@ -90,7 +90,7 @@ export interface GlossPopupOptions {
       (on / kw / off / audio), "page" in the reader. Stored with every
       lookup and mark. */
   mode?(): EncounterMode;
-  /** Extra class on the card — "fixed" pins it above the bottom nav (the
+  /** Extra class on the card — "fixed" pins it to the bottom edge (the
       reader's scrolling page has no stage to anchor to). */
   extraClass?: string;
   /** The line's voice clip when the volume has a voice track (manga

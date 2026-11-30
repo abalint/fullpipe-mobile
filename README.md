@@ -17,13 +17,13 @@ so use the hostname, not a raw `100.x` IP.
 
 ```
 src/
-├── main.ts            app shell: hash router + bottom nav (Queue / Listen / Read / Progress / Settings)
+├── main.ts            app shell: hash router + ☰ menu drawer (Queue / Listen / Read / Progress / Settings)
 ├── api.ts             client for the MOBILE.md server API
 ├── store.ts           settings · per-episode taps · outbox · prep-doc + stats cache (localStorage)
 ├── sync.ts            opportunistic outbox flush (start / online / visible)
 ├── viewtime.ts        immersion-time recorder (watch · listen · read) + week/day grouping
 ├── listfilter.ts      sort + status/genre/on-phone filters shared by the Queue and Listen tabs
-├── nowplaying.ts      now-playing strip above the nav → back to the episode the audio service is playing
+├── nowplaying.ts      now-playing strip along the bottom → back to the episode the audio service is playing
 ├── paint.ts           live highlight state (GET /paint) overlaid on cached sidecars
 ├── highlight.ts       the word-paint pass shared by the player and the manga reader (tiers · lists · phrase / grammar units)
 ├── manga.ts           manga bundles (structure + tokens + dictionary + page scans) · reading-time recorder
@@ -31,7 +31,7 @@ src/
 ├── manga-ink.ts       reader ink measurement: a line's glyph runs from the scan's pixels, so spans sit on the printed characters
 ├── prep-render.ts     token / ruby markup shared by the player overlay, popup and reader
 ├── share.ts           JS side of the share-sheet target
-├── views/             queue · player · passive · pages (the Read tab: manga + 5ch) · reader (5ch) · manga-reader · stats · confirm · settings
+├── views/             queue · clips (the swipe feed — fullPipe/MOBILE.md, Clips tab) · player · passive · pages (the Read tab: manga + 5ch) · reader (5ch) · manga-reader · stats · confirm · settings
 ├── demo-prep.json     fixture (from render/demo-prep.html) — Settings → "Load demo prep doc" (opens in the player)
 └── smoke.test.ts      DOM smoke tests (vitest + happy-dom)
 ```
@@ -306,7 +306,7 @@ Background sound under the reading: `src/ambience.ts` (catalog cache,
 on-demand downloads into `ambience/<file>`, the remembered mix in
 `fp.ambience.mix`), `src/views/ambience-panel.ts` (the ♫ sheet, the ♫
 buttons on the manga reader / 5ch reader / Read / Listen, and the strip
-above the nav), and the native `AmbienceService` + `AmbiencePlugin`
+along the bottom), and the native `AmbienceService` + `AmbiencePlugin`
 (`src/ambience-web.ts` is the browser fallback for `vite dev`). The service
 runs any number of gapless loop layers (two chained `MediaPlayer`s per
 layer on a seam-crossfaded Opus file) and one shuffled music channel,

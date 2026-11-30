@@ -290,17 +290,36 @@ export function chunkIndexAt(c: Cue, weights: number[], t: number): number {
 /** Subtitle visibility: always · only lines with a keyword/★ word · never. */
 export type SubMode = "on" | "kw" | "off";
 const SUB_MODES: SubMode[] = ["on", "kw", "off"];
-const SUB_MODE_KEY = "fp.sub.mode"; // a viewing preference, global not per-episode
+// The stored values are the *defaults* every video opens with (Settings →
+// Subtitle defaults). The player's cc / あ buttons change only the video in
+// hand: the next one opens on the defaults again.
+const SUB_MODE_KEY = "fp.sub.mode";
+const SUB_RUBY_KEY = "fp.sub.ruby"; // "off" = furigana hidden on the subtitle line
 
-export function getSubMode(): SubMode {
+export function getDefaultSubMode(): SubMode {
   const raw = localStorage.getItem(SUB_MODE_KEY);
   return (SUB_MODES as string[]).includes(raw ?? "") ? (raw as SubMode) : "on";
 }
+export function setDefaultSubMode(mode: SubMode): void {
+  localStorage.setItem(SUB_MODE_KEY, mode);
+}
+export function getDefaultRuby(): boolean {
+  return localStorage.getItem(SUB_RUBY_KEY) !== "off";
+}
+export function setDefaultRuby(on: boolean): void {
+  localStorage.setItem(SUB_RUBY_KEY, on ? "on" : "off");
+}
+
+/** The cc button's choice for the video on screen; null = the default. */
+let sessionSubMode: SubMode | null = null;
+
+export function getSubMode(): SubMode {
+  return sessionSubMode ?? getDefaultSubMode();
+}
 
 function nextSubMode(): SubMode {
-  const mode = SUB_MODES[(SUB_MODES.indexOf(getSubMode()) + 1) % SUB_MODES.length];
-  localStorage.setItem(SUB_MODE_KEY, mode);
-  return mode;
+  sessionSubMode = SUB_MODES[(SUB_MODES.indexOf(getSubMode()) + 1) % SUB_MODES.length];
+  return sessionSubMode;
 }
 
 // --- subtitle prefs: size · height · highlight tier -------------------------
@@ -448,6 +467,7 @@ const SPEEDS = [1, 1.25, 1.5, 0.75];
 
 export function playerView(episodeId: string, startAt?: number): HTMLElement {
   const root = el("div", "view player-view");
+  sessionSubMode = null; // every video opens on the Settings defaults
   const title =
     getCachedPrep(episodeId)?.episode.title ||
     getCachedJobs()?.jobs.find((j) => j.episode_id === episodeId)?.title;
@@ -1395,6 +1415,8 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
     repaintCue();
   });
 
+  root.classList.toggle("no-ruby", !getDefaultRuby());
+  rubyBtn.classList.toggle("on", getDefaultRuby());
   rubyBtn.addEventListener("click", () => {
     const off = root.classList.toggle("no-ruby");
     rubyBtn.classList.toggle("on", !off);

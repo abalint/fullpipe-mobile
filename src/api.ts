@@ -2,6 +2,7 @@
 // Plain HTTP inside the tailnet; bearer token as belt-and-suspenders.
 
 import type {
+  ClipFeed,
   BehaviorEvent,
   ConfirmCandidate,
   Definitions,
@@ -218,6 +219,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify(event),
     }),
+  // the Clips feed: the next clips to swipe through, and one clip's video
+  getClips: (limit = 12) => request<ClipFeed>(`/clips?limit=${limit}`),
+  clipVideoUrl: (c: { episode_id: string; sentence_idx: number }) =>
+    withToken(`${base()}/clips/${encodeURIComponent(c.episode_id)}/${c.sentence_idx}.mp4`),
   // swipe an item off the front page / bring it back (a flag, nothing deleted)
   dismissNews: (id: string, dismissed: boolean) =>
     request<EditionItem>(`/news/${encodeURIComponent(id)}/dismiss`, {

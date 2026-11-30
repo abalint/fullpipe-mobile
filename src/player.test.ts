@@ -590,6 +590,26 @@ describe("playerView subtitle overlay", () => {
     root.remove();
   });
 
+  it("cc and あ change only the video in hand; the next opens on the defaults", async () => {
+    localStorage.setItem("fp.sub.ruby", "off");
+    const btn = (r: HTMLElement, re: RegExp) =>
+      [...r.querySelectorAll<HTMLButtonElement>("button.pv")].find((b) => re.test(b.textContent ?? ""))!;
+    let { root } = await mount();
+    expect(root.classList.contains("no-ruby")).toBe(true);
+    expect(btn(root, /^あ$/).classList.contains("on")).toBe(false);
+    expect(btn(root, /^cc/).textContent).toBe("cc");
+    btn(root, /^あ$/).click();
+    btn(root, /^cc/).click();
+    expect(root.classList.contains("no-ruby")).toBe(false);
+    expect(btn(root, /^cc/).textContent).toBe("cc:kw");
+    root.remove();
+    ({ root } = await mount());
+    expect(root.classList.contains("no-ruby")).toBe(true);
+    expect(btn(root, /^cc/).textContent).toBe("cc");
+    expect(localStorage.getItem("fp.sub.mode")).toBeNull();
+    root.remove();
+  });
+
   it("badges i+1 lines and underlines the target word", async () => {
     const { root, video } = await mount();
     Object.defineProperty(video, "currentTime", { value: 2.5, configurable: true });

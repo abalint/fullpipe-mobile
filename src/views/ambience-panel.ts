@@ -279,7 +279,7 @@ export function ambienceButton(cls: string): HTMLButtonElement {
   return b;
 }
 
-/** The one-line strip above the nav while a mix plays outside the reader:
+/** The one-line strip along the bottom while a mix plays outside the reader:
     what's on, pause, stop. Mounted once by main.ts. */
 export function ambienceStrip(): HTMLElement {
   const bar = el("div", "ambstrip");

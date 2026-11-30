@@ -10,7 +10,11 @@
 // the screen accrues time into a `read` sitting (manga.ts ReadRecorder) whose
 // played ranges are block spans — exposure credit is exactly the blocks that
 // were on screen, and the ledger's finished marker follows from the sittings.
-// A collapsed headline credits nothing. One item is on the clock at a time.
+// A collapsed headline credits no words. One item is on the clock at a time.
+// Time on the page with no open item under the eye — scanning the headlines
+// and the video list — is still time spent reading Japanese: it runs on its
+// own wall-clock `read` sitting ("frontpage", no played ranges, so it adds
+// minutes and credits nothing).
 // The same sittings, read back from this phone's log, are "how much I read":
 // blocks seen per row (3/7) and a line for the whole edition.
 //
@@ -34,6 +38,7 @@ import { createGlossPopup } from "../gloss-popup";
 import type { GlossPopup } from "../gloss-popup";
 import { onTapSync, scheduleTapSync } from "../livesync";
 import { ReadRecorder } from "../manga";
+import { WriteRecorder } from "../viewtime";
 import {
   cacheEdition,
   FORM_LABEL,
@@ -195,6 +200,11 @@ export function frontView(dateArg?: string): HTMLElement {
     return { top: 0, bottom: window.innerHeight };
   };
 
+  // the headline list's own clock (see the header): runs whenever the page is
+  // in front and no open item's text is being read
+  const browse = new WriteRecorder({ episodeId: "frontpage", title: "News — headlines", kind: "read" });
+  if (!document.hidden) browse.start();
+
   /** Put the clock on the block being read; stop it when no open item's
       text is on screen. */
   const track = () => {
@@ -211,8 +221,10 @@ export function frontView(dateArg?: string): HTMLElement {
     }
     if (!found) {
       active?.recorder.pause();
+      if (!document.hidden) browse.start(); // on the headlines
       return;
     }
+    browse.pause();
     if (active && active !== found.item) active.recorder.close();
     active = found.item;
     active.recorder.show(found.block);
@@ -228,15 +240,22 @@ export function frontView(dateArg?: string): HTMLElement {
   };
   (scroller ?? window).addEventListener("scroll", onScroll, { passive: true });
   const onVisibility = () => {
-    if (document.hidden) active?.recorder.pause();
-    else if (root.isConnected) track();
+    if (document.hidden) {
+      active?.recorder.pause();
+      browse.pause();
+    } else if (root.isConnected) track();
   };
+  const browseTick = setInterval(() => {
+    if (root.isConnected) browse.checkpoint();
+  }, 5000);
   document.addEventListener("visibilitychange", onVisibility);
   const cleanup = () => {
     (scroller ?? window).removeEventListener("scroll", onScroll);
     document.removeEventListener("visibilitychange", onVisibility);
     active?.recorder.close();
     active = null;
+    clearInterval(browseTick);
+    browse.close();
     void flushOutbox();
   };
   window.addEventListener("hashchange", cleanup, { once: true });

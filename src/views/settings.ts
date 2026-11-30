@@ -18,6 +18,13 @@ import { deleteVideo, downloadedEpisodes, fmtSize } from "../video";
 import { deleteAllLocal, localBytes, stopAll } from "../ambience";
 import type { PrepDoc } from "../types";
 import demoPrep from "../demo-prep.json";
+import {
+  getDefaultRuby,
+  getDefaultSubMode,
+  setDefaultRuby,
+  setDefaultSubMode,
+  type SubMode,
+} from "./player";
 
 function el(tag: string, cls?: string, text?: string): HTMLElement {
   const n = document.createElement(tag);
@@ -65,6 +72,36 @@ export function settingsView(): HTMLElement {
   const autoplayWrap = el("label", "field check");
   autoplayWrap.append(autoplay, el("span", "", "Autoplay the next episode of a series"));
   root.appendChild(autoplayWrap);
+
+  // what every video opens with; the player's cc / あ buttons then change
+  // only the video in hand
+  root.appendChild(el("h2", "", "Subtitle defaults"));
+  const subMode = el("select") as HTMLSelectElement;
+  const modes: [SubMode, string][] = [
+    ["on", "Every line"],
+    ["kw", "Only lines with a keyword or ★ word"],
+    ["off", "Off"],
+  ];
+  for (const [value, label] of modes) {
+    const o = el("option", "", label) as HTMLOptionElement;
+    o.value = value;
+    subMode.appendChild(o);
+  }
+  subMode.value = getDefaultSubMode();
+  subMode.addEventListener("change", () => setDefaultSubMode(subMode.value as SubMode));
+  const subModeWrap = el("label", "field");
+  subModeWrap.append(el("span", "field-label", "Subtitles when a video opens"), subMode);
+  const ruby = el("input") as HTMLInputElement;
+  ruby.type = "checkbox";
+  ruby.checked = getDefaultRuby();
+  ruby.addEventListener("change", () => setDefaultRuby(ruby.checked));
+  const rubyWrap = el("label", "field check");
+  rubyWrap.append(ruby, el("span", "", "Furigana on the subtitle line"));
+  root.append(
+    subModeWrap,
+    rubyWrap,
+    el("div", "muted", "The cc and あ buttons in the player change only the video you're watching."),
+  );
 
   const persist = () =>
     saveSettings({ ...getSettings(), serverUrl: url.value.trim(), token: token.value.trim() });

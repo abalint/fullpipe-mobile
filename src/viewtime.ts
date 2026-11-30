@@ -261,6 +261,9 @@ const WRITE_CHECKPOINT_SECS = 5;
 export interface WriteRecorderOpts {
   episodeId?: string; // "journal"
   title?: string;
+  /** "write" (the Journal tab) unless the page is one that is read — the
+      front page's headline list records its wall-clock time as "read". */
+  kind?: ViewKind;
   now?: () => Date;
 }
 
@@ -300,7 +303,7 @@ export class WriteRecorder {
         id: newId(),
         episode_id: this.opts.episodeId ?? "journal",
         title: this.opts.title ?? "Journal",
-        kind: "write",
+        kind: this.opts.kind ?? "write",
         day: dayKey(now),
         start: now.toISOString(),
         secs: 0,
