@@ -809,12 +809,24 @@ export interface ChatMessage {
   reply_to?: string[];
 }
 
+/** What a conversation was opened from (the 💬 on a video, a manga volume, a
+    news item, a clip — chat-about.ts). `at` = where you were in it: seconds
+    of a video, a manga page's pseudo-time (page × page_secs). The server
+    hands the agent the thing's text and that position. */
+export interface ChatAbout {
+  episode_id: string;
+  kind?: "video" | "manga" | "news" | "page";
+  title?: string;
+  at?: number;
+}
+
 /** GET /chat/{id}. `busy` = the agent still owes an answer; `rev` moves on
     every change. Tokens ride in /transcript/<episode_id>. */
 export interface ChatConversation {
   id: string;
   episode_id: string;
   title: string;
+  about?: ChatAbout;
   created_at: string;
   updated_at: string;
   rev: number;
@@ -831,4 +843,6 @@ export interface ChatSummary {
   updated_at: string;
   messages: number;
   busy: boolean;
+  /** the title of what it was opened from, if anything */
+  about?: string | null;
 }

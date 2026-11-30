@@ -26,6 +26,7 @@ import type {
   UpNext,
   ViewSegment,
   JournalEntry,
+  ChatAbout,
   ChatConversation,
   ChatSummary,
 } from "./types";
@@ -191,7 +192,11 @@ export const api = {
   // agent session; the answer arrives on getChat (poll `rev` while `busy`)
   listChats: () => request<{ conversations: ChatSummary[] }>("/chat"),
   getChat: (id: string) => request<ChatConversation>(`/chat/${encodeURIComponent(id)}`),
-  postChatMessage: (chatId: string, msg: { id: string; text: string; at: string }) =>
+  // `about` on a conversation's first message: what it was opened from
+  postChatMessage: (
+    chatId: string,
+    msg: { id: string; text: string; at: string; about?: ChatAbout },
+  ) =>
     request<ChatConversation>(`/chat/${encodeURIComponent(chatId)}/messages`, {
       method: "POST",
       body: JSON.stringify(msg),

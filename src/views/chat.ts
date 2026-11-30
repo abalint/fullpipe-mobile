@@ -19,10 +19,16 @@
 // each about the time its length takes to read, and rests on the last one.
 // Your own messages are not staged, not tappable and credit nothing.
 //
+// A conversation opened from the 💬 on a video, a manga volume, a news item
+// or a clip (chat-about.ts) is *about* that thing: a chip under the bar names
+// it and leads back to it, the first message carries it to the server, and
+// the agent is handed its text and where you were in it.
+//
 // The last conversation opened is cached whole (messages, tokens,
 // dictionary), so it rereads offline; sending needs the server.
 
 import { api, ApiError } from "../api";
+import { aboutHref, aboutLabel, clearPendingAbout, pendingAbout } from "../chat-about";
 import { createGlossPopup } from "../gloss-popup";
 import type { GlossPopup } from "../gloss-popup";
 import { onTapSync, scheduleTapSync } from "../livesync";
@@ -45,6 +51,7 @@ import { tokenSpan } from "../prep-render";
 import { getSubmitted, getTaps, newId, pendingTapCount } from "../store";
 import { flushOutbox } from "../sync";
 import type {
+  ChatAbout,
   ChatBlock,
   ChatConversation,
   ChatMessage,
@@ -145,6 +152,10 @@ export function chatView(arg?: string): HTMLElement {
   toggle(hlBtn, "fp.reader.hl", "no-hl");
   toolbar.append(picker, fresh, rubyBtn, hlBtn);
 
+  // what the conversation is about, when it was opened from something
+  const topic = el("a", "chat-topic") as HTMLAnchorElement;
+  topic.hidden = true;
+
   const list = el("div", "posts chat-list");
   const status = el("div", "status chat-status");
 
@@ -158,7 +169,7 @@ export function chatView(arg?: string): HTMLElement {
   const sendBtn = el("button", "primary chat-send", "送信") as HTMLButtonElement;
   sendBtn.type = "submit";
   composer.append(input, sendBtn);
-  root.append(toolbar, list, status, composer);
+  root.append(toolbar, topic, list, status, composer);
 
   const autosize = () => {
     input.style.height = "auto";
@@ -180,6 +191,17 @@ export function chatView(arg?: string): HTMLElement {
   const blockEls = new Map<number, HTMLElement>();
   const blockChars = new Map<number, number>();
   let pollTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** The conversation's topic: the server's once it has the conversation,
+      until then the one the 💬 left for this id. */
+  const about = (): ChatAbout | null => conv?.about ?? pendingAbout(chatId);
+  const paintTopic = () => {
+    const a = about();
+    topic.hidden = !a;
+    if (!a) return;
+    topic.textContent = `💬 ${aboutLabel(a)}`;
+    topic.href = aboutHref(a);
+  };
 
   const sentences = () => transcript?.sentences ?? [];
   /** Blocks the loaded transcript can render (its sentences are indexed). */
@@ -383,8 +405,15 @@ export function chatView(arg?: string): HTMLElement {
     blockChars.clear();
     const messages = mergeMessages(conv?.messages ?? [], local);
     lists = listsFor(getCachedPaint(episodeId), transcript);
+    paintTopic();
     if (!messages.length)
-      list.appendChild(el("div", "status chat-empty", "日本語でも英語でも、なんでも書いてみて。"));
+      list.appendChild(
+        el(
+          "div",
+          "status chat-empty",
+          about() ? "これについて、日本語でも英語でも、なんでも聞いてみて。" : "日本語でも英語でも、なんでも書いてみて。",
+        ),
+      );
     for (const m of messages) list.appendChild(messageNode(m));
     if (messages.some((m) => m.role === "user" && m.state === "pending"))
       list.appendChild(el("div", "chat-msg chat-ai chat-typing", "…"));
@@ -406,6 +435,7 @@ export function chatView(arg?: string): HTMLElement {
     const changed = !conv || conv.rev !== next.rev;
     conv = next;
     localStorage.setItem(LAST_KEY, chatId);
+    clearPendingAbout(chatId); // the server's copy carries the topic now
     for (let i = local.length - 1; i >= 0; i--)
       if (next.messages.some((m) => m.id === local[i].id)) local.splice(i, 1);
     if (!root.isConnected) return;
@@ -477,7 +507,14 @@ export function chatView(arg?: string): HTMLElement {
     if (!conv?.messages.some((x) => x.id === m.id) && !local.includes(m)) local.push(m);
     render(true);
     try {
-      const next = await api.postChatMessage(chatId, { id: m.id, text: m.text, at: m.at });
+      // a conversation the server has not seen yet starts with its topic
+      const topicNow = conv ? null : pendingAbout(chatId);
+      const next = await api.postChatMessage(chatId, {
+        id: m.id,
+        text: m.text,
+        at: m.at,
+        ...(topicNow ? { about: topicNow } : {}),
+      });
       status.textContent = "";
       // the conversation exists now: a reload of this tab comes back to it
       if (location.hash === "#/chat/new" || location.hash === "#/chat")
@@ -527,7 +564,7 @@ export function chatView(arg?: string): HTMLElement {
       ? all
       : [{ id: chatId, title: conv?.title || "新しい会話" } as ChatSummary, ...all];
     for (const c of rows) {
-      const o = el("option", "", c.title || "…") as HTMLOptionElement;
+      const o = el("option", "", `${c.title || "…"}${c.about ? ` — ${c.about}` : ""}`) as HTMLOptionElement;
       o.value = c.id;
       o.selected = c.id === chatId;
       picker.appendChild(o);

@@ -81,6 +81,7 @@ import {
 } from "../store";
 import { isPassive, jobRow, seriesBlock, swipeable } from "./queue";
 import { flushOutbox } from "../sync";
+import { chatButton } from "../chat-about";
 import type {
   Definitions,
   Edition,
@@ -355,6 +356,10 @@ export function frontView(dateArg?: string): HTMLElement {
 
   const footer = (doc: NewsDoc): HTMLElement => {
     const foot = el("div", "fp-foot");
+    // 💬: a conversation about this item
+    foot.appendChild(
+      chatButton("small", () => ({ episode_id: doc.episode_id, title: doc.headline }), "💬 これについて話す"),
+    );
     const v = videoControl(doc.video);
     if (v) foot.appendChild(v);
     const links: { label: string; url: string }[] = [];

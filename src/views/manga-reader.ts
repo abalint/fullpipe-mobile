@@ -106,6 +106,7 @@ import {
 } from "../store";
 import { flushOutbox } from "../sync";
 import { Ambience } from "../ambience";
+import { chatButton } from "../chat-about";
 import { ambienceButton, ambienceState } from "./ambience-panel";
 import type {
   Definitions, MangaDoc, MangaPage, MangaVoiceClip, MangaVoiceIndex, TranscriptDoc, TranscriptSentence,
@@ -173,7 +174,13 @@ export function mangaReaderView(episodeId: string): HTMLElement {
   const doneBtn = el("button", "mg-btn mg-done", "✓") as HTMLButtonElement;
   doneBtn.title = "finished reading";
   const ambBtn = ambienceButton("mg-btn"); // background sound under the reading
-  top.append(back, titleEl, syncEl, ambBtn, hlBtn, textBtn, modeBtn, scrollBtn, doneBtn);
+  // 💬: a conversation about this volume, from the page that is open
+  const chatBtn = chatButton("mg-btn", () => ({
+    episode_id: episodeId,
+    title: titleEl.textContent || undefined,
+    at: page * (doc?.page_secs || 30),
+  }));
+  top.append(back, titleEl, syncEl, chatBtn, ambBtn, hlBtn, textBtn, modeBtn, scrollBtn, doneBtn);
   const bottom = el("div", "mg-bar mg-bottom");
   const slider = document.createElement("input");
   slider.type = "range";

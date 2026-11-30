@@ -8,6 +8,7 @@ import { api, ApiError } from "./api";
 import { getViewLog, saveSettings } from "./store";
 import type { ChatConversation, ChatMessage, TranscriptDoc } from "./types";
 import { chatView, mergeMessages, pickBlock, readSecs } from "./views/chat";
+import { aboutHref, aboutLabel, chatButton, kindOf, openChatAbout, pendingAbout } from "./chat-about";
 
 beforeEach(() => {
   localStorage.clear();
@@ -180,5 +181,71 @@ describe("chatView", () => {
     document.body.appendChild(view);
     expect(view.querySelectorAll(".chat-ai .w[data-lemma]").length).toBe(6);
     await vi.waitFor(() => expect(view.querySelector(".chat-status")!.textContent).toContain("オフライン"));
+  });
+});
+
+describe("💬 talk about this", () => {
+  it("names the kind, the way back and the place", () => {
+    expect(kindOf("manga_x_v01")).toBe("manga");
+    expect(kindOf("news_20261130_x")).toBe("news");
+    expect(kindOf("ser_show_e03")).toBe("video");
+    expect(aboutHref({ episode_id: "yt_abc", at: 754.6 })).toBe("#/player/yt_abc/754");
+    expect(aboutHref({ episode_id: "manga_x_v01", at: 1200 })).toBe("#/manga/manga_x_v01");
+    expect(aboutHref({ episode_id: "news_20261130_x" })).toBe("#/front/2026-11-30");
+    expect(aboutLabel({ episode_id: "yt_abc", title: "T", at: 754.6 })).toBe("T · 12:34");
+    expect(aboutLabel({ episode_id: "yt_abc", title: "T", at: 3725 })).toBe("T · 1:02:05");
+    expect(aboutLabel({ episode_id: "manga_x_v01", title: "V", at: 1200 })).toBe("V · p.41");
+    expect(aboutLabel({ episode_id: "news_20261130_x", title: "N" })).toBe("N");
+  });
+
+  it("the button opens a new conversation that holds the topic", () => {
+    let at = 10;
+    const btn = chatButton("small", () => ({ episode_id: "yt_abc", title: "T", at }));
+    at = 61.234; // asked at the tap, not when the button was made
+    btn.click();
+    const id = location.hash.replace("#/chat/", "");
+    expect(id).toMatch(/^[0-9a-f]{16}$/);
+    expect(pendingAbout(id)).toEqual({ episode_id: "yt_abc", kind: "video", title: "T", at: 61.2 });
+    expect(pendingAbout("another1")).toBeNull();
+  });
+
+  it("the first message carries the topic; the server's copy takes over", async () => {
+    const about = { episode_id: "manga_x_v01", kind: "manga" as const, title: "X Vol. 1", at: 1200 };
+    const id = openChatAbout(about);
+    vi.spyOn(api, "getChat").mockRejectedValue(new ApiError("none", 404));
+    const post = vi
+      .spyOn(api, "postChatMessage")
+      .mockImplementation(async (cid, m) =>
+        conversation({ id: cid, episode_id: `chat_${cid}`, busy: false, about, messages: [user(m.id, m.text, "answered")] }),
+      );
+    const view = chatView(id);
+    document.body.appendChild(view);
+    const chip = view.querySelector<HTMLAnchorElement>("a.chat-topic")!;
+    expect(chip.hidden).toBe(false);
+    expect(chip.textContent).toBe("💬 X Vol. 1 · p.41");
+    expect(chip.getAttribute("href")).toBe("#/manga/manga_x_v01");
+    expect(view.querySelector(".chat-empty")!.textContent).toContain("これについて");
+
+    const send = async (text: string) => {
+      view.querySelector<HTMLTextAreaElement>("textarea.chat-input")!.value = text;
+      view.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+      const n = post.mock.calls.length;
+      await vi.waitFor(() => expect(view.querySelectorAll(".chat-user").length).toBe(n));
+    };
+    await send("このコマ、どういう意味？");
+    expect(post.mock.calls[0][0]).toBe(id);
+    expect(post.mock.calls[0][1].about).toEqual(about);
+    expect(pendingAbout(id)).toBeNull();
+    expect(chip.hidden).toBe(false); // from the conversation itself now
+    await send("なるほど");
+    expect(post.mock.calls[1][1].about).toBeUndefined();
+  });
+
+  it("a plain conversation has no topic", () => {
+    openChatAbout({ episode_id: "yt_abc", title: "T" });
+    vi.spyOn(api, "getChat").mockRejectedValue(new ApiError("none", 404));
+    const view = chatView("new");
+    document.body.appendChild(view);
+    expect(view.querySelector<HTMLElement>(".chat-topic")!.hidden).toBe(true);
   });
 });

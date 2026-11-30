@@ -96,6 +96,7 @@ import {
   savePositionLocal,
 } from "../video";
 import { downloadStatus } from "../downloads";
+import { chatButton } from "../chat-about";
 import type {
   GrammarPoint,
   Definitions,
@@ -779,7 +780,16 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
   passiveBtn.title = "Done watching — keep it on the Listen tab for passive audio";
   const mintBtn = el("button", "", "🃏 mint cards") as HTMLButtonElement;
   mintBtn.title = "Push this episode's selected cards to Anki";
-  actions.append(deleteBtn, passiveBtn, mintBtn);
+  // 💬: a conversation about this video, from where it is playing now
+  const chatBtn = chatButton(
+    "",
+    () => ({
+      episode_id: episodeId,
+      title: title || job?.title || undefined,
+      at: (audioMode ? audioPosSec : video.currentTime) || 0,
+    }),
+  );
+  actions.append(deleteBtn, passiveBtn, mintBtn, chatBtn);
   under.append(synopsis, stars, actions, barStatus);
 
   // Delete = the queue row's swipe-delete, with the same confirm and the same

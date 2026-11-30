@@ -972,7 +972,7 @@ describe("player under-video actions", () => {
     return { root, calls, btn, status: () => root.querySelector(".player-under .bar-status")!.textContent };
   }
 
-  it("shows the curated synopsis (ruby-annotated) under the video, then rating and the three actions", async () => {
+  it("shows the curated synopsis (ruby-annotated) under the video, then rating and the four actions", async () => {
     const { root } = mount("staged");
     await tick();
     const under = root.querySelector<HTMLElement>(".player-under")!;
@@ -986,7 +986,7 @@ describe("player under-video actions", () => {
     // prefilled from the row: a stored 4 is a single thumbs-up
     expect(under.querySelector(".rating .thumb.up.on")!.textContent).toBe("👍");
     expect([...under.querySelectorAll(".bar-row button")].map((b) => b.textContent)).toEqual([
-      "🗑 delete", "🎧 passive", "🃏 mint cards",
+      "🗑 delete", "🎧 passive", "🃏 mint cards", "💬",
     ]);
     // nothing left of the prep page
     expect(root.querySelector("a[href^='#/prep']")).toBeNull();

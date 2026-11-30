@@ -52,6 +52,7 @@ import {
 } from "./player";
 import type { Cue } from "./player";
 import { flushOutbox } from "../sync";
+import { chatButton } from "../chat-about";
 import { dayKey } from "../viewtime";
 import type { Clip, ClipFeed, Token } from "../types";
 
@@ -133,6 +134,12 @@ export function clipsView(): HTMLElement {
     head.append(
       el("span", `clip-why why-${clip.why}`, WHY[clip.why]),
       el("span", "clip-title", clip.series_title || clip.title || ""),
+      // 💬: a conversation about the episode, at this clip's line
+      chatButton("small", () => ({
+        episode_id: clip.episode_id,
+        title: clip.title || clip.series_title || undefined,
+        at: clip.sentences.find((s) => s.idx === clip.sentence_idx)?.start ?? clip.start,
+      })),
       flagBtn,
     );
     const stage = el("div", "clip-stage");
