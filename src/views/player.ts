@@ -289,6 +289,53 @@ export function chunkIndexAt(c: Cue, weights: number[], t: number): number {
   return weights.length - 1;
 }
 
+/** When each displayed line of a cue comes up, at the given line budget — the
+    same split the overlay paints (real token times, else by visual weight).
+    What ⏮ / ⏭ step through: a long sentence is several stops, not one. */
+export function cueLineStarts(c: Cue, budget: number): number[] {
+  let weights: number[];
+  if (c.tokens) {
+    const lines = chunkTokens(c.tokens, budget);
+    const real = lineStartTimes(c, lines);
+    if (real) return real;
+    weights = lines.map((l) => l.reduce((n, t) => n + textEms(t.s), 0));
+  } else if (c.text) {
+    weights = chunkText(c.text, budget).map(textEms);
+  } else return [c.start];
+  const total = weights.reduce((a, b) => a + b, 0) || 1;
+  const dur = Math.max((c.speechEnd ?? c.end) - c.start, 0.001);
+  const starts = [c.start];
+  let acc = 0;
+  for (let k = 0; k < weights.length - 1; k++) {
+    acc += weights[k] / total;
+    // a hair inside the line, so the seek can't round onto the one before
+    starts.push(c.start + Math.min(dur * acc + 0.01, dur));
+  }
+  return starts;
+}
+
+/** Where ⏮ (dir −1) / ⏭ (dir +1) lands from time t: the start of the displayed
+    line before / after the one that last came up — within a long cue first,
+    then across cues. Works in gaps (anchors on the last cue that started). */
+export function lineStepTarget(cues: Cue[], t: number, dir: -1 | 1, budget: number): number | null {
+  if (!cues.length) return null;
+  const i = lastStartedAt(cues, t);
+  if (i < 0) return cues[0].start;
+  const own = cueLineStarts(cues[i], budget);
+  const cur = own[lineIndexAtTimes(own, t)];
+  const EPS = 0.02; // lines that start together are one stop
+  if (dir < 0) {
+    const before = own.filter((s) => s < cur - EPS);
+    if (before.length) return Math.max(...before);
+    if (i === 0) return cues[0].start;
+    const prev = cueLineStarts(cues[i - 1], budget).filter((s) => s < cur - EPS);
+    return prev.length ? Math.max(...prev) : cues[i - 1].start;
+  }
+  const after = own.filter((s) => s > cur + EPS);
+  if (after.length) return Math.min(...after);
+  return i + 1 < cues.length ? cues[i + 1].start : cues[i].start;
+}
+
 /** Subtitle visibility: always · only lines with a keyword/★ word · never. */
 export type SubMode = "on" | "kw" | "off";
 const SUB_MODES: SubMode[] = ["on", "kw", "off"];
@@ -1442,20 +1489,20 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
       })
     : null;
 
-  // prev/next anchor on the last cue that *started* (works in gaps too); in
-  // audio mode the anchor is the service's last position tick and the seek
-  // goes over the bridge
-  const seekCue = (offset: number) => {
-    if (!cues.length) return;
+  // prev/next step by *displayed line* — a long sentence rolls through several
+  // lines, and each is a stop — anchored on the last cue that started (works
+  // in gaps too); in audio mode the anchor is the service's last position
+  // tick and the seek goes over the bridge
+  const seekCue = (offset: -1 | 1) => {
     const at = audioMode ? audioPosSec : video.currentTime;
-    const anchor = lastStartedAt(cues, at);
-    const i = Math.max(0, Math.min(cues.length - 1, (anchor < 0 ? 0 : anchor) + offset));
+    const to = lineStepTarget(cues, at, offset, budgetEms());
+    if (to == null) return;
     if (audioMode) {
-      audioPosSec = cues[i].start;
-      void PassiveAudio.seekTo({ positionMs: Math.floor(cues[i].start * 1000) }).catch(() => {});
+      audioPosSec = to;
+      void PassiveAudio.seekTo({ positionMs: Math.floor(to * 1000) }).catch(() => {});
       return;
     }
-    video.currentTime = cues[i].start;
+    video.currentTime = to;
     showCue(cueIndexAt(cues, video.currentTime));
   };
   prevBtn.addEventListener("click", () => seekCue(-1));

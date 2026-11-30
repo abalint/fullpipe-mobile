@@ -5,6 +5,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   chunkIndexAt,
+  cueLineStarts,
+  lineStepTarget,
   chunkText,
   chunkTokens,
   cueIndexAt,
@@ -190,6 +192,58 @@ describe("roll-up chunking", () => {
     expect(lineIndexAtTimes(starts, 13.9)).toBe(0);
     expect(lineIndexAtTimes(starts, 14)).toBe(1);
     expect(lineIndexAtTimes(starts, 99)).toBe(2); // linger tail: last line
+  });
+
+  describe("⏮ / ⏭ step by displayed line", () => {
+    // the middle cue rolls through three lines at a 4-em budget: 10 · 14 · 18
+    const cs: Cue[] = [
+      { start: 0, end: 4, text: "あいう" },
+      { start: 10, end: 22, speechEnd: 20, text: "あいうえおかきくけこ" },
+      { start: 30, end: 34, text: "かきく" },
+    ];
+    const step = (t: number, dir: -1 | 1) => lineStepTarget(cs, t, dir, 4)!;
+
+    it("cueLineStarts lands each stop on the line the overlay shows there", () => {
+      const starts = cueLineStarts(cs[1], 4);
+      expect(starts.map((s) => Math.round(s))).toEqual([10, 14, 18]);
+      starts.forEach((s, k) => expect(chunkIndexAt(cs[1], [4, 4, 2], s)).toBe(k));
+    });
+
+    it("back goes to the previous line of a long sentence, not its start", () => {
+      expect(step(19, -1)).toBeCloseTo(14, 1); // third line → second
+      expect(step(15, -1)).toBe(10); // second → first
+      expect(step(11, -1)).toBe(0); // first → the cue before
+      expect(step(1, -1)).toBe(0); // nothing earlier: the first cue's start
+    });
+
+    it("back from the first line lands on the previous cue's last line", () => {
+      expect(step(31, -1)).toBeCloseTo(18, 1);
+      expect(step(25, -1)).toBeCloseTo(14, 1); // in the gap: anchored on the last line shown
+    });
+
+    it("forward walks the lines, then on to the next cue", () => {
+      expect(step(11, 1)).toBeCloseTo(14, 1);
+      expect(step(15, 1)).toBeCloseTo(18, 1);
+      expect(step(19, 1)).toBe(30);
+      expect(step(31, 1)).toBe(30); // last line of the last cue: stays
+      expect(step(-1, 1)).toBe(0); // before anything: the first cue
+    });
+
+    it("uses real token times when the cue has them, skipping tied starts", () => {
+      const timed: Cue = {
+        start: 10,
+        end: 20,
+        tokens: [
+          { ...tok("あいうえ", "あ"), t: 10.2 },
+          { ...tok("おかきく", "お"), t: 13 },
+          { ...tok("けこさし", "け"), t: 13 }, // clock glitch: starts with the line before
+          { ...tok("すせそた", "す"), t: 17 },
+        ],
+      };
+      expect(cueLineStarts(timed, 4)).toEqual([10, 13, 13, 17]);
+      expect(lineStepTarget([timed], 18, -1, 4)).toBe(13);
+      expect(lineStepTarget([timed], 14, -1, 4)).toBe(10); // not stuck on the tie
+    });
   });
 });
 
