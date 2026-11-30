@@ -3,6 +3,7 @@
 
 import type {
   ClipFeed,
+  ClipSet,
   BehaviorEvent,
   ConfirmCandidate,
   Definitions,
@@ -235,6 +236,12 @@ export const api = {
     }),
   // the Clips feed: the next clips to swipe through, and one clip's video
   getClips: (limit = 12) => request<ClipFeed>(`/clips?limit=${limit}`),
+  // the set the phone should hold, given what it holds unshown (clipstore.ts)
+  syncClips: (have: string[], limit: number) =>
+    request<ClipSet>("/clips/sync", { method: "POST", body: JSON.stringify({ have, limit }) }),
+  // …and the bundles of the ones it lacks, at most 50 a call
+  clipBundles: (ids: string[]) =>
+    request<ClipFeed>("/clips/bundles", { method: "POST", body: JSON.stringify({ ids }) }),
   clipVideoUrl: (c: { episode_id: string; sentence_idx: number }) =>
     withToken(`${base()}/clips/${encodeURIComponent(c.episode_id)}/${c.sentence_idx}.mp4`),
   // swipe an item off the front page / bring it back (a flag, nothing deleted)

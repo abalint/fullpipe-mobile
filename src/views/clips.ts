@@ -15,9 +15,10 @@
 // lines carrying the clip's word or a ★ word · none).
 //
 // 👎 on a card takes the clip out of the rotation for good (clipstore.ts —
-// undo while the card is still on screen). Clips downloaded to the phone
-// (the end card's button, or the queue's "⬇ download all") play from their
-// files, and are the whole feed when the server is out of reach.
+// undo while the card is still on screen). The clips on the phone (the
+// queue's "⬇ download all" syncs the set — clipstore.ts) are the feed until
+// each has been shown; the end card then says the next ones stream from the
+// server. With no server they go round again.
 
 import { api } from "../api";
 import { createGlossPopup } from "../gloss-popup";
@@ -29,13 +30,13 @@ import type { PaintLists } from "../paint";
 import { tokenSpan } from "../prep-render";
 import { newId, pushAction, recordViewSegment } from "../store";
 import {
-  downloadClips,
   flagClip,
   flaggedClips,
+  freshCount,
   localClipSrc,
-  localClips,
   noteClipShown,
   offlineFeed,
+  phoneFeed,
 } from "../clipstore";
 import {
   getDefaultRuby,
@@ -466,12 +467,17 @@ export function clipsView(): HTMLElement {
               if (!e.isIntersecting || e.intersectionRatio < 0.6) continue;
               const i = cards.findIndex((c) => c.el === e.target);
               if (i >= 0) setActive(i);
-              else if ((e.target as HTMLElement).classList.contains("clip-end")) setActive(-1);
+              else if ((e.target as HTMLElement).classList.contains("clip-end")) {
+                setActive(-1);
+                void paintEnd();
+              }
             }
           },
           { root, threshold: 0.6 },
         )
       : null;
+
+  let paintEnd: () => Promise<void> = async () => {};
 
   const load = async () => {
     cards[active]?.leave();
@@ -483,20 +489,24 @@ export function clipsView(): HTMLElement {
     status.textContent = "loading clips…";
     try {
       await flushOutbox().catch(() => {}); // what was just shown shapes what comes next
-      let feed: ClipFeed;
-      let offline = false;
-      try {
-        feed = await api.getClips();
-      } catch (e) {
-        // server out of reach: the clips downloaded to the phone
-        const saved = await offlineFeed();
-        if (!saved) throw e;
-        feed = saved;
-        offline = true;
+      // the phone's own clips first; the server once they have all been shown
+      let source: "phone" | "stream" | "again" = "phone";
+      let feed = await phoneFeed();
+      if (!feed) {
+        try {
+          feed = await api.getClips();
+          source = "stream";
+        } catch (e) {
+          // nothing unseen here and no server: the phone's set once more
+          feed = await offlineFeed();
+          if (!feed) throw e;
+          source = "again";
+        }
       }
       if (!root.isConnected) return;
       const bad = flaggedClips(); // a 👎 the server may not have heard yet
       const clips = feed.clips.filter((c) => !bad.has(c.id));
+      const shown = feed;
       lists = listsFor(null, feed.lists);
       if (!clips.length) {
         status.textContent =
@@ -504,30 +514,29 @@ export function clipsView(): HTMLElement {
         return;
       }
       status.remove();
-      cards = clips.map((c) => makeCard(c, feed));
+      cards = clips.map((c) => makeCard(c, shown));
       const end = el("section", "clip-card clip-end");
-      end.appendChild(
-        el("div", "muted", offline ? `offline · ${feed.pool} clips on the phone` : `${feed.pool} clips in rotation`),
-      );
+      const note = el("div", "muted");
       const more = el("button", "", "more clips") as HTMLButtonElement;
       more.addEventListener("click", () => void load());
-      end.appendChild(more);
-      if (!offline) {
-        // keep a set on the phone for when the server is out of reach
-        const have = localClips().count;
-        const dl = el("button", "small", have ? `⬇ refresh offline clips (${have} on phone)` : "⬇ download for offline") as HTMLButtonElement;
-        dl.addEventListener("click", async () => {
-          dl.disabled = true;
-          try {
-            const r = await downloadClips((n, total) => (dl.textContent = `⬇ ${n}/${total}`));
-            dl.textContent = `${r.have} clips on the phone${r.failed ? ` · ${r.failed} failed` : ""}`;
-          } catch (e) {
-            dl.textContent = `⚠ ${(e as Error).message}`;
-          }
-          dl.disabled = false;
-        });
-        end.appendChild(dl);
-      }
+      end.append(note, more);
+      // where the next clips come from — worked out when the end comes into
+      // view, once this batch's showings are counted
+      paintEnd = async () => {
+        const left = await freshCount();
+        more.textContent = "more clips";
+        if (left) {
+          note.textContent = `${left} more on the phone`;
+        } else if (source === "again") {
+          note.textContent = `Offline, and every clip on the phone has been shown (${shown.pool}) — this was another round of them.`;
+        } else if (source === "phone") {
+          note.textContent = "That was the last clip on the phone. The next ones stream from the server.";
+          more.textContent = "stream more clips";
+        } else {
+          note.textContent = `Streaming from the server — nothing unseen on the phone · ${shown.pool} clips in rotation`;
+        }
+      };
+      void paintEnd();
       root.append(...cards.map((c) => c.el), end);
       root.scrollTop = 0;
       cards.forEach((c) => observer?.observe(c.el));

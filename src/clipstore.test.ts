@@ -1,5 +1,6 @@
-// Offline clips + the 👎: the download keeps a set on the phone and prunes
-// what the feed dropped, the offline feed serves least-shown first, and a
+// The phone's clip set + the 👎: a sync keeps the set the server names and
+// removes the rest, the phone's feed is what it holds unshown (dated
+// fade-outs from their day on), another round is least-shown first, and a
 // flagged clip is hidden at once and reported through the outbox.
 // Run: npx vitest run
 
@@ -33,10 +34,15 @@ import {
   downloadClips,
   flagClip,
   flaggedClips,
+  freshClips,
+  freshCount,
+  heldClips,
   localClips,
   noteClipShown,
   offlineFeed,
   offlineOrder,
+  phoneFeed,
+  setClipBudget,
 } from "./clipstore";
 import { getOutbox, saveSettings } from "./store";
 import type { Clip, ClipFeed } from "./types";
@@ -52,6 +58,13 @@ const serve = (...clips: Clip[]) => {
   server.clear();
   for (const c of clips) server.add(`${BASE}/clips/${c.episode_id}/${c.sentence_idx}.mp4`);
   vi.spyOn(api, "getClips").mockResolvedValue(feedOf(clips));
+  vi.spyOn(api, "clipBundles").mockImplementation(async (ids) =>
+    feedOf(clips.filter((c) => ids.includes(c.id)).map((c) => ({ ...c, title: "bundle" }))));
+  return vi.spyOn(api, "syncClips").mockResolvedValue({
+    ...feedOf([]),
+    clips: clips.map(({ id, episode_id, sentence_idx, focus, why, due_at }) =>
+      ({ id, episode_id, sentence_idx, focus, why, due_at })),
+  });
 };
 
 const A = clip("yt_a", 1);
@@ -108,6 +121,76 @@ describe("offline clips", () => {
 
   it("has nothing to offer before a download", async () => {
     expect(await offlineFeed()).toBeNull();
+    expect(await phoneFeed()).toBeNull();
+  });
+
+  it("feeds from the phone until each clip has been shown", async () => {
+    serve(A, B);
+    await downloadClips();
+    expect((await phoneFeed())!.clips.map((c) => c.id)).toEqual([A.id, B.id]);
+    noteClipShown(A.id);
+    expect((await phoneFeed())!.clips.map((c) => c.id)).toEqual([B.id]);
+    expect(await freshCount()).toBe(1);
+    noteClipShown(B.id);
+    expect(await phoneFeed()).toBeNull(); // run out: the tab streams
+    expect((await offlineFeed())!.clips).toHaveLength(2); // …or goes round again offline
+  });
+
+  it("tells the server what it holds unshown, and starts the new set unshown", async () => {
+    serve(A, B, C);
+    await downloadClips();
+    noteClipShown(A.id);
+    const sync = serve(B, C);
+    await downloadClips();
+    expect(sync).toHaveBeenCalledWith([B.id, C.id], 100);
+    expect(files.has(clipFilePath(A))).toBe(false); // shown, not named again: off the phone
+    setClipBudget(50);
+    await downloadClips();
+    expect(sync).toHaveBeenLastCalledWith([B.id, C.id], 50);
+  });
+
+  it("holds a dated fade-out back until its day", () => {
+    const local = { [A.id]: "a", [B.id]: "b", [C.id]: "c" };
+    const now = Date.parse("2026-12-01T00:00:00Z");
+    const soon = { ...B, why: "fade", due_at: "2026-12-02T00:00:00Z" } as Clip;
+    const set = [A, soon, C];
+    expect(heldClips(set, local, new Set(), {}).map((c) => c.id)).toEqual([A.id, B.id, C.id]);
+    expect(freshClips(set, local, new Set(), {}, now).map((c) => c.id)).toEqual([A.id, C.id]);
+    expect(freshClips(set, local, new Set(), {}, now + 2 * 86400e3).map((c) => c.id)).toEqual([A.id, B.id, C.id]);
+    expect(offlineOrder(set, local, new Set(), {}, now).map((c) => c.id)).toEqual([A.id, C.id]);
+    // one fade-out showing covers the word's other clip
+    const f1 = { ...A, why: "fade", focus: "猫" } as Clip;
+    const f2 = { ...C, why: "fade", focus: "猫" } as Clip;
+    expect(freshClips([f1, B, f2], local, new Set(), { [A.id]: 1 }, now).map((c) => c.id)).toEqual([B.id]);
+  });
+
+  it("a budget of none clears the phone", async () => {
+    serve(A, B);
+    await downloadClips();
+    setClipBudget(0);
+    expect(await downloadClips()).toEqual({ have: 0, total: 0, fetched: 0, failed: 0 });
+    expect(localClips().count).toBe(0);
+    expect(files.has(clipFilePath(A))).toBe(false);
+  });
+
+  it("keeps each clip's bundle in its own file, and serves it under the set's reason", async () => {
+    serve(A, { ...B, why: "fade", focus: "猫" } as Clip);
+    await downloadClips();
+    expect(JSON.parse(files.get("clips/feed.json")!).clips[0]).not.toHaveProperty("sentences");
+    expect(files.has("clips/yt_a_1.json")).toBe(true);
+    const got = (await phoneFeed())!.clips;
+    expect(got.map((c) => [c.title, c.why, c.focus])).toEqual([["bundle", "pick", "犬"], ["bundle", "fade", "猫"]]);
+    noteClipShown(A.id);
+    serve(B);
+    await downloadClips();
+    expect(files.has("clips/yt_a_1.json")).toBe(false);
+  });
+
+  it("a clip whose bundle did not come is not on the phone", async () => {
+    serve(A, B);
+    vi.spyOn(api, "clipBundles").mockResolvedValue(feedOf([{ ...A, title: "bundle" } as Clip]));
+    expect(await downloadClips()).toEqual({ have: 1, total: 2, fetched: 1, failed: 1 });
+    expect((await phoneFeed())!.clips.map((c) => c.id)).toEqual([A.id]);
   });
 });
 

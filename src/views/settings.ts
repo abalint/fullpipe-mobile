@@ -2,6 +2,7 @@
 // prep cache management, and a demo-prep loader for developing without the
 // server.
 
+import { CLIP_BUDGETS, getClipBudget, setClipBudget } from "../clipstore";
 import { api, ApiError } from "../api";
 import {
   cachedPrepIds,
@@ -101,6 +102,27 @@ export function settingsView(): HTMLElement {
     subModeWrap,
     rubyWrap,
     el("div", "muted", "The cc and あ buttons in the player change only the video you're watching."),
+  );
+
+  // how many clips "⬇ download all" keeps on the phone (clipstore.ts)
+  root.appendChild(el("h2", "", "Clips"));
+  const clipBudget = el("select") as HTMLSelectElement;
+  for (const n of CLIP_BUDGETS) {
+    const o = el("option", "", n ? `${n} clips (about ${n * 1.5 < 1000 ? `${Math.round(n * 1.5)} MB` : `${(n * 1.5) / 1000} GB`})` : "None — stream only") as HTMLOptionElement;
+    o.value = String(n);
+    clipBudget.appendChild(o);
+  }
+  clipBudget.value = String(getClipBudget());
+  clipBudget.addEventListener("change", () => setClipBudget(Number(clipBudget.value)));
+  const clipWrap = el("label", "field");
+  clipWrap.append(el("span", "field-label", "Clips kept on the phone"), clipBudget);
+  root.append(
+    clipWrap,
+    el(
+      "div",
+      "muted",
+      "“⬇ download all” fills this with the clips due next and removes the ones already shown. The Clips tab plays these first, then streams.",
+    ),
   );
 
   const persist = () =>

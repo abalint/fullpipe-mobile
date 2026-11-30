@@ -1,11 +1,19 @@
-// Clips on the phone: the offline copy of the Clips feed, and the 👎.
+// Clips on the phone: the set the Clips feed plays first, and the 👎.
 //
-// "Download" pulls the server's next OFFLINE_CLIPS clips — the feed json as
-// it would be served, plus each clip's mp4 — into app-internal storage
-// (clips/feed.json, clips/<episode>_<idx>.mp4). With the server out of reach
-// the Clips tab plays from that set, least shown first; a clip that is on the
-// phone also plays from the file when the server IS reachable. Each download
-// replaces the set: files the new feed no longer carries are removed.
+// The phone holds a rolling set of clips — the ones due next, up to a budget
+// (Settings → Clips; ~1.5 MB a clip) — in app-internal storage: the set by
+// name in clips/feed.json, and a clip's video and bundle (lines, tokens,
+// definitions) in clips/<episode>_<idx>.{mp4,json}. The Clips tab plays from that
+// set until every clip in it has been shown, and only then streams.
+//
+// The queue's "⬇ download all" syncs the set (POST /clips/sync, server
+// tools/clips.py — sync): the phone says which clips it holds and has not
+// shown, the server answers with the set it should hold — those, the
+// fade-outs due now, the fade-outs coming due this week (dated: `due_at`,
+// held back until then) and the feed's next clips. Files the answer names
+// are fetched, every other file is removed: a clip leaves the phone once it
+// has been shown, thumbed down or its word retired, and comes back when its
+// next showing nears. There is no other download.
 //
 // A 👎 takes a clip out of the rotation for good: it is hidden here at once
 // (and its file removed), and a `clip_flag` behaviour event rides the outbox
@@ -15,17 +23,29 @@ import { Capacitor } from "@capacitor/core";
 import { Directory, Encoding, Filesystem } from "@capacitor/filesystem";
 import { api } from "./api";
 import { getSettings, newId, pushAction } from "./store";
+import { flushOutbox } from "./sync";
 import { readLocalJson } from "./video";
-import type { Clip, ClipFeed } from "./types";
+import type { Clip, ClipFeed, ClipRef, ClipSet } from "./types";
 
 const DIR = "clips";
 const FEED_PATH = `${DIR}/feed.json`;
 const LOCAL_KEY = "fp.clips.local"; // {clip id: path of its mp4}
 const FLAG_KEY = "fp.clips.flagged"; // [clip id…] thumbed down on this phone
 const SHOWN_KEY = "fp.clips.shown"; // {clip id: showings since the last download}
-const AT_KEY = "fp.clips.at"; // when the set was last downloaded
-/** How many clips a download keeps on the phone (~1 MB each). */
-export const OFFLINE_CLIPS = 100;
+const AT_KEY = "fp.clips.at"; // when the set was last synced
+const BUDGET_KEY = "fp.clips.budget";
+/** How many clips the phone may hold (~1.5 MB each); 0 = none, stream only. */
+export const CLIP_BUDGETS = [0, 50, 100, 200, 500, 1000];
+
+export function getClipBudget(): number {
+  const raw = localStorage.getItem(BUDGET_KEY);
+  const n = Number(raw);
+  return raw !== null && CLIP_BUDGETS.includes(n) ? n : 100;
+}
+
+export function setClipBudget(n: number): void {
+  localStorage.setItem(BUDGET_KEY, String(n));
+}
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -43,6 +63,8 @@ const shownCounts = () => readJson<Record<string, number>>(SHOWN_KEY, {});
 export function clipFilePath(c: Pick<Clip, "episode_id" | "sentence_idx">): string {
   return `${DIR}/${c.episode_id}_${c.sentence_idx}.mp4`;
 }
+
+const bundlePath = (mp4: string) => mp4.replace(/\.mp4$/, ".json");
 
 /** How many clips are on the phone, and when they were fetched. */
 export function localClips(): { count: number; at: string | null } {
@@ -66,10 +88,12 @@ async function dropLocal(id: string): Promise<void> {
   if (!path) return;
   delete local[id];
   saveLocal(local);
-  try {
-    await Filesystem.deleteFile({ path, directory: Directory.Data });
-  } catch {
-    /* already gone */
+  for (const p of [path, bundlePath(path)]) {
+    try {
+      await Filesystem.deleteFile({ path: p, directory: Directory.Data });
+    } catch {
+      /* already gone */
+    }
   }
 }
 
@@ -112,29 +136,98 @@ export function noteClipShown(id: string): void {
   localStorage.setItem(SHOWN_KEY, JSON.stringify(n));
 }
 
-/** The offline feed's next clips (pure, for the tests): what is on the
-    phone and not thumbed down, least shown since the download first, the
-    server's order otherwise. */
-export function offlineOrder(
-  clips: Clip[],
+const notYet = (c: ClipRef, now: number) => !!c.due_at && Date.parse(c.due_at) > now;
+
+/** The clips on the phone still waiting for their showing (pure, for the
+    tests), in the server's order: not thumbed down, not shown since they
+    landed — and, for a fade-out, no other clip of its word shown either (one
+    showing moves the word's whole schedule on). Dated clips whose day has
+    not come are in here too; `freshClips` leaves them out. */
+export function heldClips<T extends ClipRef>(
+  clips: T[],
   local: Record<string, string>,
   flagged: ReadonlySet<string>,
   shown: Record<string, number>,
-): Clip[] {
+): T[] {
+  const faded = new Set(clips.filter((c) => c.why === "fade" && shown[c.id]).map((c) => c.focus));
+  return clips.filter(
+    (c) => local[c.id] && !flagged.has(c.id) && !shown[c.id] && !(c.why === "fade" && faded.has(c.focus)),
+  );
+}
+
+/** The held clips that can be shown now. */
+export function freshClips<T extends ClipRef>(
+  clips: T[],
+  local: Record<string, string>,
+  flagged: ReadonlySet<string>,
+  shown: Record<string, number>,
+  now = Date.now(),
+): T[] {
+  return heldClips(clips, local, flagged, shown).filter((c) => !notYet(c, now));
+}
+
+/** Another round of what is on the phone (pure, for the tests): everything
+    not thumbed down whose day has come, least shown first, the server's
+    order otherwise. */
+export function offlineOrder<T extends ClipRef>(
+  clips: T[],
+  local: Record<string, string>,
+  flagged: ReadonlySet<string>,
+  shown: Record<string, number>,
+  now = Date.now(),
+): T[] {
   return clips
-    .filter((c) => local[c.id] && !flagged.has(c.id))
+    .filter((c) => local[c.id] && !flagged.has(c.id) && !notYet(c, now))
     .map((c, i) => ({ c, i }))
     .sort((a, b) => (shown[a.c.id] ?? 0) - (shown[b.c.id] ?? 0) || a.i - b.i)
     .map((x) => x.c);
 }
 
-/** The feed from the phone's own copy — null when nothing was downloaded. */
+async function storedSet(): Promise<ClipSet | null> {
+  const set = await readLocalJson<ClipSet>(FEED_PATH);
+  return set?.clips?.length ? set : null;
+}
+
+/** The first `limit` of `refs` as feed clips: each one's bundle read from
+    its file, under the set's word of why it is shown. (A set stored before
+    2026-11-30 carried the bundles itself — those serve as they are.) */
+async function bundlesOf(refs: ClipRef[], limit: number): Promise<Clip[]> {
+  const local = localIndex();
+  const out: Clip[] = [];
+  for (const ref of refs) {
+    if (out.length >= limit) break;
+    const b = await readLocalJson<Clip>(bundlePath(local[ref.id]));
+    if (b) out.push({ ...b, focus: ref.focus, why: ref.why, due_at: ref.due_at });
+    else if ("sentences" in ref) out.push(ref as Clip);
+  }
+  return out;
+}
+
+async function feedOf(set: ClipSet, refs: ClipRef[], limit: number): Promise<ClipFeed | null> {
+  const clips = await bundlesOf(refs, limit);
+  return clips.length ? { ...set, clips, pool: refs.length } : null;
+}
+
+/** The feed from the phone: its next clips not shown yet (`pool` = how many
+    such there are) — null when none is left. */
+export async function phoneFeed(limit = 12): Promise<ClipFeed | null> {
+  const set = await storedSet();
+  if (!set) return null;
+  return feedOf(set, freshClips(set.clips, localIndex(), flaggedClips(), shownCounts()), limit);
+}
+
+/** How many clips on the phone are waiting to be shown now. */
+export async function freshCount(): Promise<number> {
+  const set = await storedSet();
+  return set ? freshClips(set.clips, localIndex(), flaggedClips(), shownCounts()).length : 0;
+}
+
+/** Another round of the phone's set, for when it has all been shown and the
+    server is out of reach — null when nothing is on the phone. */
 export async function offlineFeed(limit = 12): Promise<ClipFeed | null> {
-  const feed = await readLocalJson<ClipFeed>(FEED_PATH);
-  if (!feed?.clips?.length) return null;
-  const all = offlineOrder(feed.clips, localIndex(), flaggedClips(), shownCounts());
-  if (!all.length) return null;
-  return { ...feed, clips: all.slice(0, limit), pool: all.length };
+  const set = await storedSet();
+  if (!set) return null;
+  return feedOf(set, offlineOrder(set.clips, localIndex(), flaggedClips(), shownCounts()), limit);
 }
 
 // --- download -------------------------------------------------------------------
@@ -150,9 +243,9 @@ export interface ClipDownloadResult {
 
 let running: Promise<ClipDownloadResult> | null = null;
 
-/** Fetch the server's next clips and every mp4 not on the phone yet. One
-    run at a time (a second caller gets the run in flight). Throws when the
-    feed itself can't be fetched. */
+/** Sync the phone's set with the server: fetch the mp4 of every clip it
+    should hold and lacks, remove the rest. One run at a time (a second
+    caller gets the run in flight). Throws when the server can't be asked. */
 export function downloadClips(
   onProgress?: (have: number, total: number) => void,
 ): Promise<ClipDownloadResult> {
@@ -160,14 +253,43 @@ export function downloadClips(
   return running;
 }
 
+async function clearSet(): Promise<void> {
+  for (const id of Object.keys(localIndex())) await dropLocal(id);
+  try {
+    await Filesystem.deleteFile({ path: FEED_PATH, directory: Directory.Data });
+  } catch {
+    /* none */
+  }
+  localStorage.removeItem(SHOWN_KEY);
+  localStorage.setItem(AT_KEY, new Date().toISOString());
+}
+
 async function run(onProgress?: (have: number, total: number) => void): Promise<ClipDownloadResult> {
-  const feed = await api.getClips(OFFLINE_CLIPS);
+  const budget = getClipBudget();
+  if (!budget) {
+    await clearSet();
+    return { have: 0, total: 0, fetched: 0, failed: 0 };
+  }
+  await flushOutbox().catch(() => {}); // the server must know what was shown and marked
+  const before = shownCounts();
+  const stored = await storedSet();
+  const held = stored ? heldClips(stored.clips, localIndex(), flaggedClips(), before).map((c) => c.id) : [];
+  const set = await api.syncClips(held, budget);
   const bad = flaggedClips();
-  const clips = feed.clips.filter((c) => !bad.has(c.id));
+  const clips = set.clips.filter((c) => !bad.has(c.id));
   try {
     await Filesystem.mkdir({ path: DIR, directory: Directory.Data, recursive: true });
   } catch {
     /* already exists */
+  }
+  const write = (path: string, data: unknown) =>
+    Filesystem.writeFile({
+      path, directory: Directory.Data, encoding: Encoding.UTF8, data: JSON.stringify(data), recursive: true,
+    });
+  // a set from before 2026-11-30 carried its bundles: give each its file
+  for (const c of stored?.clips ?? []) {
+    const path = localIndex()[c.id];
+    if (path && "sentences" in c) await write(bundlePath(path), c);
   }
   const { token } = getSettings();
   const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
@@ -175,44 +297,61 @@ async function run(onProgress?: (have: number, total: number) => void): Promise<
   let fetched = 0;
   let failed = 0;
   let streak = 0;
-  for (const c of clips) {
-    if (localIndex()[c.id]) {
-      have++;
-    } else if (streak < 3) {
-      // three failures in a row: the server went away — keep what landed
-      const path = clipFilePath(c);
+  // a clip is on the phone once its bundle and its video both landed; the
+  // bundles come a page at a time, just ahead of their videos
+  const PAGE = 40;
+  for (let i = 0; i < clips.length; i += PAGE) {
+    const page = clips.slice(i, i + PAGE);
+    const lacking = page.filter((c) => !localIndex()[c.id]);
+    const ready = new Set<string>();
+    if (lacking.length && streak < 3) {
       try {
-        await Filesystem.downloadFile({
-          url: api.clipVideoUrl(c),
-          headers,
-          path,
-          directory: Directory.Data,
-          recursive: true,
-        });
-        saveLocal({ ...localIndex(), [c.id]: path });
-        have++;
-        fetched++;
-        streak = 0;
+        const got = await api.clipBundles(lacking.map((c) => c.id));
+        for (const b of got.clips) {
+          await write(bundlePath(clipFilePath(b)), b);
+          ready.add(b.id);
+        }
       } catch {
-        failed++;
-        streak++;
+        /* the page's clips count as failed below */
       }
-    } else {
-      failed++;
     }
-    onProgress?.(have, clips.length);
+    for (const c of page) {
+      if (localIndex()[c.id]) {
+        have++;
+      } else if (ready.has(c.id) && streak < 3) {
+        // three failures in a row: the server went away — keep what landed
+        const path = clipFilePath(c);
+        try {
+          await Filesystem.downloadFile({
+            url: api.clipVideoUrl(c),
+            headers,
+            path,
+            directory: Directory.Data,
+            recursive: true,
+          });
+          saveLocal({ ...localIndex(), [c.id]: path });
+          have++;
+          fetched++;
+          streak = 0;
+        } catch {
+          failed++;
+          streak++;
+        }
+      } else {
+        failed++;
+        if (!ready.has(c.id)) streak++;
+      }
+      onProgress?.(have, clips.length);
+    }
   }
-  await Filesystem.writeFile({
-    path: FEED_PATH,
-    directory: Directory.Data,
-    encoding: Encoding.UTF8,
-    data: JSON.stringify({ ...feed, clips }),
-    recursive: true,
-  });
+  await write(FEED_PATH, { ...set, clips });
   // the set is the feed just fetched: drop what it no longer carries
   const keep = new Set(clips.map((c) => c.id));
   for (const id of Object.keys(localIndex())) if (!keep.has(id)) await dropLocal(id);
-  localStorage.removeItem(SHOWN_KEY);
+  // the set starts over unshown — except what was shown while this ran
+  const during: Record<string, number> = {};
+  for (const [id, n] of Object.entries(shownCounts())) if (n > (before[id] ?? 0)) during[id] = n;
+  localStorage.setItem(SHOWN_KEY, JSON.stringify(during));
   localStorage.setItem(AT_KEY, new Date().toISOString());
   return { have, total: clips.length, fetched, failed };
 }

@@ -757,6 +757,8 @@ export interface Clip {
   /** the word this clip is on screen for, and why */
   focus: string;
   why: "interest" | "should_know" | "pick" | "fade";
+  /** a fade-out held on the phone ahead of its day: not shown before this */
+  due_at?: string | null;
   pick: {
     lemma: string;
     reading?: string | null;
@@ -767,6 +769,14 @@ export interface Clip {
   sentences: (TranscriptSentence & { at: number })[];
   grammar_points?: Record<string, GrammarPoint>;
   defs: Definitions;
+}
+
+/** A clip by name, as POST /clips/sync lists the set the phone holds. */
+export type ClipRef = Pick<Clip, "id" | "episode_id" | "sentence_idx" | "focus" | "why" | "due_at">;
+
+/** POST /clips/sync — the phone's set (clipstore.ts). */
+export interface ClipSet extends Omit<ClipFeed, "clips"> {
+  clips: ClipRef[];
 }
 
 /** GET /clips */
