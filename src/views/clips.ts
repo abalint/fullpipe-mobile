@@ -9,6 +9,15 @@
 // the way out is how long the clip held (a `clip` behaviour event) and one
 // sitting (source "clip") — time watched and lines heard again, never
 // progress through the source episode.
+//
+// The subtitle defaults in Settings apply here as they do in the player:
+// furigana on / off, and which lines show at all (every line · only the
+// lines carrying the clip's word or a ★ word · none).
+//
+// 👎 on a card takes the clip out of the rotation for good (clipstore.ts —
+// undo while the card is still on screen). Clips downloaded to the phone
+// (the end card's button, or the queue's "⬇ download all") play from their
+// files, and are the whole feed when the server is out of reach.
 
 import { api } from "../api";
 import { createGlossPopup } from "../gloss-popup";
@@ -20,6 +29,17 @@ import type { PaintLists } from "../paint";
 import { tokenSpan } from "../prep-render";
 import { newId, pushAction, recordViewSegment } from "../store";
 import {
+  downloadClips,
+  flagClip,
+  flaggedClips,
+  localClipSrc,
+  localClips,
+  noteClipShown,
+  offlineFeed,
+} from "../clipstore";
+import {
+  getDefaultRuby,
+  getDefaultSubMode,
   chunkIndexAt,
   chunkTokens,
   cueIndexAt,
@@ -92,6 +112,9 @@ interface Card {
 
 export function clipsView(): HTMLElement {
   const root = el("div", "clips-view");
+  // Settings → Subtitle defaults
+  root.classList.toggle("no-ruby", !getDefaultRuby());
+  const subMode = getDefaultSubMode();
   const status = el("div", "clips-status", "loading clips…");
   root.appendChild(status);
 
@@ -102,9 +125,15 @@ export function clipsView(): HTMLElement {
   const makeCard = (clip: Clip, feed: ClipFeed): Card => {
     const card = el("section", "clip-card");
     const head = el("div", "clip-head");
+    // 👎: not a good clip — gone from the rotation once the card is left
+    // (until then the button takes it back)
+    let flagged = false;
+    const flagBtn = el("button", "small clip-flag", "👎") as HTMLButtonElement;
+    flagBtn.setAttribute("aria-label", "bad clip: remove it from the rotation");
     head.append(
       el("span", `clip-why why-${clip.why}`, WHY[clip.why]),
       el("span", "clip-title", clip.series_title || clip.title || ""),
+      flagBtn,
     );
     const stage = el("div", "clip-stage");
     const video = document.createElement("video");
@@ -120,6 +149,14 @@ export function clipsView(): HTMLElement {
     stage.style.setProperty("--sub-scale", String(getSubSize()));
     stage.style.setProperty("--sub-rise", `${getSubRise() * 5}%`);
     const cues = clipCues(clip);
+    // which lines show: Settings → "Subtitles when a video opens"
+    const shows = (c: Cue): boolean =>
+      subMode === "on" ||
+      (subMode === "kw" && !!c.tokens?.some((t) => t.l && (t.l === clip.focus || lists.interest.has(t.l))));
+    const cueAt = (t: number): number => {
+      const i = cueIndexAt(cues, t);
+      return i >= 0 && shows(cues[i]) ? i : -1;
+    };
     const highValue = new Set([clip.focus]); // the word this clip is here for
 
     // the curated meaning, when the line was a pick: shown only when asked
@@ -258,7 +295,7 @@ export function clipsView(): HTMLElement {
       if (visit && t > visit.reached) visit.reached = t;
       fill.style.width = `${Math.min(100, (t / (video.duration || clip.secs)) * 100)}%`;
       if (popup.visible) return; // keep the tapped line under the open popup
-      const i = cueIndexAt(cues, t);
+      const i = cueAt(t);
       if (i !== current) return showCue(i);
       if (i >= 0) {
         const k = liveLine(cues[i], t);
@@ -293,6 +330,15 @@ export function clipsView(): HTMLElement {
       else video.pause();
     });
     head.addEventListener("click", hidePopup);
+    flagBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      flagged = !flagged;
+      card.classList.toggle("flagged", flagged);
+      flagBtn.textContent = flagged ? "removed · undo" : "👎";
+      popup.hide();
+      if (flagged) video.pause();
+      else void video.play().catch(() => {});
+    });
 
     // The clip is fetched whole and played from memory: the webview will
     // not load a <video> straight from the tailnet server (found on the
@@ -303,10 +349,15 @@ export function clipsView(): HTMLElement {
     const preload = (): Promise<boolean> =>
       (loading ??= (async () => {
         try {
-          const res = await fetch(api.clipVideoUrl(clip));
-          if (!res.ok) throw new Error(`${res.status}`);
-          objectUrl = URL.createObjectURL(await res.blob());
-          video.src = objectUrl;
+          const local = await localClipSrc(clip); // downloaded: no server needed
+          if (local) {
+            video.src = local;
+          } else {
+            const res = await fetch(api.clipVideoUrl(clip));
+            if (!res.ok) throw new Error(`${res.status}`);
+            objectUrl = URL.createObjectURL(await res.blob());
+            video.src = objectUrl;
+          }
           stage.classList.remove("failed");
           return true;
         } catch (e) {
@@ -349,7 +400,13 @@ export function clipsView(): HTMLElement {
         settle();
         const v = visit;
         visit = null;
+        if (flagged) {
+          flagClip(clip);
+          flagBtn.disabled = true;
+          flagBtn.textContent = "removed";
+        }
         if (!v || v.secs < 1) return; // swiped straight past: not a showing
+        noteClipShown(clip.id);
         const rec = visitRecord(clip, v);
         pushAction({
           id: newId(),
@@ -379,7 +436,16 @@ export function clipsView(): HTMLElement {
 
   const setActive = (i: number) => {
     if (i === active) return;
-    cards[active]?.leave();
+    const left = cards[active];
+    left?.leave();
+    // a thumbed-down card is gone once it has left the screen
+    if (left && flaggedClips().has(left.clip.id) && !left.el.classList.contains("gone")) {
+      // a card removed above the one on screen must not shift the feed under it
+      const above = left.el.offsetTop < root.scrollTop;
+      const h = left.el.offsetHeight;
+      left.el.classList.add("gone");
+      if (above) root.scrollTop -= h;
+    }
     active = i;
     cards[i]?.activate();
     void cards[i + 1]?.preload();
@@ -410,21 +476,51 @@ export function clipsView(): HTMLElement {
     status.textContent = "loading clips…";
     try {
       await flushOutbox().catch(() => {}); // what was just shown shapes what comes next
-      const feed = await api.getClips();
+      let feed: ClipFeed;
+      let offline = false;
+      try {
+        feed = await api.getClips();
+      } catch (e) {
+        // server out of reach: the clips downloaded to the phone
+        const saved = await offlineFeed();
+        if (!saved) throw e;
+        feed = saved;
+        offline = true;
+      }
       if (!root.isConnected) return;
+      const bad = flaggedClips(); // a 👎 the server may not have heard yet
+      const clips = feed.clips.filter((c) => !bad.has(c.id));
       lists = listsFor(null, feed.lists);
-      if (!feed.clips.length) {
+      if (!clips.length) {
         status.textContent =
           "No clips yet. They are cut from curated videos once you have watched the line they come from.";
         return;
       }
       status.remove();
-      cards = feed.clips.map((c) => makeCard(c, feed));
+      cards = clips.map((c) => makeCard(c, feed));
       const end = el("section", "clip-card clip-end");
-      end.appendChild(el("div", "muted", `${feed.pool} clips in rotation`));
+      end.appendChild(
+        el("div", "muted", offline ? `offline · ${feed.pool} clips on the phone` : `${feed.pool} clips in rotation`),
+      );
       const more = el("button", "", "more clips") as HTMLButtonElement;
       more.addEventListener("click", () => void load());
       end.appendChild(more);
+      if (!offline) {
+        // keep a set on the phone for when the server is out of reach
+        const have = localClips().count;
+        const dl = el("button", "small", have ? `⬇ refresh offline clips (${have} on phone)` : "⬇ download for offline") as HTMLButtonElement;
+        dl.addEventListener("click", async () => {
+          dl.disabled = true;
+          try {
+            const r = await downloadClips((n, total) => (dl.textContent = `⬇ ${n}/${total}`));
+            dl.textContent = `${r.have} clips on the phone${r.failed ? ` · ${r.failed} failed` : ""}`;
+          } catch (e) {
+            dl.textContent = `⚠ ${(e as Error).message}`;
+          }
+          dl.disabled = false;
+        });
+        end.appendChild(dl);
+      }
       root.append(...cards.map((c) => c.el), end);
       root.scrollTop = 0;
       cards.forEach((c) => observer?.observe(c.el));

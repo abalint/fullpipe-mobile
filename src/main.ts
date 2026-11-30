@@ -1,12 +1,11 @@
 // App shell: hash router + the menu drawer (☰, top left). Tabs: queue / clips (the swipe feed) / news (the front page) /
-// listen / read (pages + manga) / journal / progress / settings; player, page
+// listen / read (manga) / journal / progress / settings; player
 // and manga routes carry an episode id, the front page an optional day.
 
 import "./style.css";
 import { queueView } from "./views/queue";
 import { passiveView } from "./views/passive";
 import { pagesView } from "./views/pages";
-import { readerView } from "./views/reader";
 import { frontView } from "./views/front";
 import { mangaReaderView } from "./views/manga-reader";
 import { playerView } from "./views/player";
@@ -19,7 +18,6 @@ import { clipsView } from "./views/clips";
 import { flushOutbox, installAutoFlush } from "./sync";
 import { importListenLog, recoverOpenSegment } from "./viewtime";
 import { installShareTarget } from "./share";
-import { isPageSource } from "./pages";
 import { getCachedJobs, getSettings, hydratePrepCache } from "./store";
 import { nowPlayingStrip } from "./nowplaying";
 import { pullSavedPositions } from "./video";
@@ -49,6 +47,21 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") setMenu(false);
 });
 
+// The phone's back button / gesture (MainActivity asks here first): true =
+// handled. An open menu closes; otherwise the activity steps the webview's
+// history back — the last view — and only leaves the app from the first one.
+(window as unknown as { fpBack?: () => boolean }).fpBack = () => {
+  if (document.body.classList.contains("menu-open")) {
+    setMenu(false);
+    return true;
+  }
+  if (document.fullscreenElement) {
+    void document.exitFullscreen().catch(() => {});
+    return true;
+  }
+  return false;
+};
+
 // now-playing strip along the bottom edge: a way back to the episode the background
 // audio service is playing from any other tab
 menuBackdrop.before(
@@ -68,7 +81,6 @@ function route(): void {
   let node: HTMLElement;
   if (view === "player" && arg)
     node = playerView(arg, arg2 !== undefined && arg2 !== "" ? Number(arg2) : undefined);
-  else if (view === "page" && arg) node = readerView(arg);
   else if (view === "manga" && arg) node = mangaReaderView(arg);
   else if (view === "pages") node = pagesView();
   else if (view === "front") node = frontView(arg || undefined);
@@ -130,11 +142,9 @@ installAutoFlush(() => {
   if (location.hash.startsWith("#/queue") || !location.hash) route();
 });
 
-// share-sheet → queue screen (or Pages for a 5ch thread URL), which
-// auto-enqueues the pending URL
+// share-sheet → queue screen, which auto-enqueues the pending URL
 installShareTarget((url) => {
   sessionStorage.setItem("fp.pendingShare", url);
-  const dest = isPageSource(url) ? "#/pages" : "#/queue";
-  if (location.hash.startsWith(dest) || (!location.hash && dest === "#/queue")) route();
-  else location.hash = dest;
+  if (location.hash.startsWith("#/queue") || !location.hash) route();
+  else location.hash = "#/queue";
 });

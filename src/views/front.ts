@@ -151,7 +151,7 @@ export function frontView(dateArg?: string): HTMLElement {
   const root = el("div", "view reader-view front-view");
 
   // --- toolbar: day paging · furigana · highlight · refresh -----------------
-  const RUBY_KEY = "fp.reader.ruby"; // shared with the thread reader
+  const RUBY_KEY = "fp.reader.ruby"; // (key kept from the old thread reader)
   const HL_KEY = "fp.reader.hl";
   const toolbar = el("div", "reader-toolbar fp-bar");
   const prev = el("a", "small btn", "‹") as HTMLAnchorElement;

@@ -144,6 +144,8 @@ input, .field select {
 .enqueue { display: flex; gap: 8px; margin-bottom: 12px; }
 .enqueue input { flex: 1; }
 .toolbar { display: flex; gap: 8px; margin-bottom: 8px; align-items: center; }
+/* what "⬇ download all" did, under the queue's toolbar */
+.dl-all-status { font-size: .8rem; margin: -2px 0 8px; }
 /* staged-and-unwatched hours, right-aligned next to the queue buttons */
 .toolbar .backlog {
   margin-left: auto; color: var(--muted); font-size: .85rem;
@@ -712,7 +714,7 @@ button.pv.on { border-color: var(--accent); color: var(--accent); }
 .player-under .synopsis[hidden] { display: none; }
 .player-under .bar-row { margin-top: 2px; }
 
-/* --- Pages tab / 5ch thread reader ------------------------------------- */
+/* --- text reader (the news view's expanded articles; once the 5ch thread reader) --- */
 .reader-toolbar { position: sticky; top: 0; z-index: 5; display: flex;
                   gap: 8px; align-items: center; padding: 8px 0;
                   background: var(--bg); }
@@ -1056,5 +1058,12 @@ main#outlet:has(.clips-view) { padding: 0;
 .clip-meaning-body { margin-top: 6px; font-size: .9rem; line-height: 1.5; }
 .clip-context { margin-top: 4px; font-size: .8rem; }
 .clip-end { align-items: center; justify-content: center; gap: 12px; }
+/* Settings → furigana off applies to the clips' subtitle line too */
+.clips-view.no-ruby .subs-overlay ruby rt { display: none; }
+/* 👎: pushed to the right edge of the head; a flagged card dims until it is
+   swiped away, then leaves the feed */
+.clip-flag { margin-left: auto; flex: none; }
+.clip-card.flagged .clip-stage, .clip-card.flagged .clip-meaning { opacity: .25; }
+.clip-card.gone { display: none; }
 .clip-stage.failed::after { content: attr(data-err); position: absolute; inset: 0;
   display: flex; align-items: center; justify-content: center; color: #ccc; font-size: .85rem; }

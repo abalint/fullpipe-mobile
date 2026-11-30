@@ -16,7 +16,6 @@ import type {
   MangaDoc,
   MangaLibrary,
   MangaVoiceIndex,
-  PageDoc,
   PaintState,
   PrepDoc,
   SeriesRating,
@@ -203,9 +202,6 @@ export const api = {
   // confirm queue / wanted NOW, narrowed to this episode's words + patterns
   getPaint: (id: string) => request<PaintState>(`/episodes/${encodeURIComponent(id)}/paint`),
   definitionsUrl: (id: string) => `${base()}/definitions/${encodeURIComponent(id)}`,
-  // page-job post structure for the reader (tokens ride in /transcript)
-  pageUrl: (id: string) => `${base()}/page/${encodeURIComponent(id)}`,
-  getPage: (id: string) => request<PageDoc>(`/page/${encodeURIComponent(id)}`),
   // the newsroom's edition for a day (latest when no date) and one item's
   // block structure (tokens ride in /transcript, like a page)
   getFrontpage: (date?: string) =>

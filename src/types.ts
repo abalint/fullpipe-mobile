@@ -190,30 +190,6 @@ export interface DictEntry {
 /** GET /definitions/{id} — lemma → JMdict entries for the episode's words. */
 export type Definitions = Record<string, DictEntry[]>;
 
-/** One 5ch post in a page doc (server tools/pages.py). `lines` are the
-    post's own line breaks, each a run of sentence idxs into the transcript's
-    sentence track (empty run = blank line). */
-export interface PagePost {
-  n: number;
-  name: string;
-  date: string;
-  uid: string;
-  replies_to: number[];
-  lines: number[][];
-}
-
-/** GET /page/{id} — the reader's post structure; token data rides in the
-    transcript sidecar (same endpoint as the player's). */
-export interface PageDoc {
-  episode_id: string;
-  title: string;
-  url: string;
-  site?: string;
-  board?: string;
-  post_count: number;
-  posts: PagePost[];
-}
-
 /** One block of a front-page item (server tools/news.py): the headline, the
     simple-Japanese summary, a "why this matters" note, a body paragraph or
     one reaction. `lines` are runs of sentence idxs into the transcript, as
@@ -771,6 +747,14 @@ export type BehaviorEvent =
       dur: number;
       /** the meaning was revealed */
       opened: boolean;
+    }
+  | {
+      /** 👎 on a clip: take it out of the rotation for good */
+      id: string;
+      kind: "clip_flag";
+      episode_id: string;
+      at: string;
+      clip: string;
     };
 
 /** One clip of the Clips feed (server tools/clips.py): ~30 s of an episode

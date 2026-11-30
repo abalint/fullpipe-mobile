@@ -29,7 +29,6 @@ import {
   removeEpisodeActions,
 } from "../store";
 import { flushOutbox } from "../sync";
-import { isPageSource } from "../pages";
 import { currentSeason, epLabel, finishedEpisodes, groupSeries, isDone, isSeries, nextThumb, nextToWatch, seasonsOf } from "../series";
 import type { SeriesGroup } from "../series";
 import { filterJobs, listControls, sortJobs } from "../listfilter";
@@ -43,6 +42,7 @@ import {
   startDownload,
   watchDownloads,
 } from "../downloads";
+import { allProgress, downloadAll, onAllProgress, progressLine } from "../downloadall";
 import type { FollowState, Job, JobState, SeriesRating } from "../types";
 import { FOLLOW_OPTIONS, SURVEY_AXES } from "../types";
 
@@ -51,7 +51,7 @@ const STAGE1: JobState[] = ["downloading", "transcribing", "tokenizing"];
 const HAS_VIDEO: JobState[] = ["prepared", "staged", "reconciled"];
 // a row offers ⬇ in those states, and again once watched (the server keeps
 // video.mp4 after the close-out — MOBILE.md retention — so a rewatch is one
-// tap; "⬇ all videos" still sweeps only the unwatched set)
+// tap; "⬇ download all" still sweeps only the unwatched set)
 const canDownload = (job: Job) => HAS_VIDEO.includes(job.state) || isDone(job);
 // curated and unwatched — what counts toward the backlog-hours readout
 const STAGED_UNWATCHED: JobState[] = ["staged", "reconciled"];
@@ -81,7 +81,7 @@ export function backlogSeconds(jobs: Job[], finished?: ReadonlySet<string>): num
     .reduce((sum, j) => sum + (j.duration ?? 0), 0);
 }
 
-/** Rows the "⬇ all videos" sweep should fetch: standalone episodes whose
+/** Rows the "⬇ download all" sweep should fetch: standalone episodes whose
     Stage-1 video may be staged on the server and isn't already on the phone.
     Page jobs are excluded the same way the list itself excludes them — a page
     has no video artifact, so asking for one 404s and lands in the failure
@@ -838,7 +838,7 @@ export function seriesBlock(
   head.appendChild(thumbsBlock(g.slug, g.episodes[0]?.series_rating ?? null, onRatingTouch));
 
   // the action strip, first thing under the header: resume, then fetch every
-  // episode not on the phone (the top "⬇ all videos" sweep leaves series alone, so this
+  // episode not on the phone (the top "⬇ download all" sweep leaves series alone, so this
   // and the season buttons are the only way to bulk-download a show) and
   // remove every downloaded one
   const actions = el("div", "series-actions");
@@ -963,9 +963,8 @@ export function queueView(): HTMLElement {
     backlog.textContent = total > 0 ? hms(total) : "";
     const rerender = () => void load();
     const onRatingTouch = () => (lastRatingTouch = Date.now());
-    // sources queued while unreachable, waiting in the outbox (5ch URLs show
-    // on the Pages tab instead)
-    for (const source of pendingEnqueues().filter((s) => !isPageSource(s))) {
+    // sources queued while unreachable, waiting in the outbox
+    for (const source of pendingEnqueues()) {
       const row = el("div", "job");
       const main = el("div", "job-main");
       main.appendChild(el("div", "job-title", source));
@@ -1111,24 +1110,28 @@ export function queueView(): HTMLElement {
   const toolbar = el("div", "toolbar");
   const refresh = el("button", "small refresh", "↻ refresh") as HTMLButtonElement;
   refresh.addEventListener("click", () => void load());
-  const dlAll = el("button", "small", "⬇ all videos") as HTMLButtonElement;
+  // "⬇ download all" (downloadall.ts): the morning tap — every new video,
+  // the day's news and the clips feed onto the phone. Videos go to the
+  // background queue (it drains one at a time and keeps going when you leave
+  // the tab or the app); what happened is spelled out on the line below.
+  const dlAll = el("button", "small", "⬇ download all") as HTMLButtonElement;
+  const dlAllStatus = el("div", "muted dl-all-status");
   const paintDlAll = () => {
+    const p = allProgress();
     const n = activeDownloads().length;
-    dlAll.disabled = n > 0;
-    if (n > 0) dlAll.textContent = `⬇ ${n} downloading`;
-    else if (dlAll.textContent !== "nothing to download") dlAll.textContent = "⬇ all videos";
+    dlAll.disabled = p.running;
+    dlAll.textContent = p.running ? "⬇ working…" : n > 0 ? `⬇ ${n} downloading` : "⬇ download all";
+    dlAllStatus.textContent = progressLine(p);
+    dlAllStatus.hidden = !dlAllStatus.textContent;
   };
   dlAll.addEventListener("click", () => {
-    const pending = pendingVideoDownloads(jobs);
-    if (!pending.length) {
-      dlAll.textContent = "nothing to download";
-      setTimeout(() => (dlAll.textContent = "⬇ all videos"), 1500);
-      return;
-    }
-    // hand the whole set to the background queue — it drains one at a time
-    // and keeps going when you leave the tab or the app
-    for (const j of pending) void startDownload(j.episode_id, j.title);
-    render();
+    void downloadAll().then(() => {
+      if (root.isConnected) void load(true); // rows that just started downloading
+    });
+    paintDlAll();
+  });
+  const offAll = onAllProgress(() => {
+    if (!root.isConnected) return offAll();
     paintDlAll();
   });
   paintDlAll();
@@ -1140,6 +1143,7 @@ export function queueView(): HTMLElement {
   });
   toolbar.append(refresh, dlAll, controls.sort, backlog);
   root.insertBefore(toolbar, status);
+  root.insertBefore(dlAllStatus, status);
   root.insertBefore(controls.filters, status);
 
   void load();
