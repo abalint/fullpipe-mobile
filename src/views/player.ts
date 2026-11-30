@@ -33,6 +33,7 @@
 
 import { markSkippedForCleanup } from "../cleanup";
 import { arrivedByRollOn, noteArrival, recordChoice, recordSkip } from "../choice";
+import { broadcastOn, noteAired, setBroadcast } from "../broadcast";
 import { nextUp, noteHeard, noteSkipped, refreshUpNext, upNextChain } from "../upnext";
 import { Capacitor } from "@capacitor/core";
 import type { PluginListenerHandle } from "@capacitor/core";
@@ -1094,9 +1095,16 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
     const row = el("div", "btnrow");
     const downloaded = !!next && !!getVideoRecord(next.episode_id);
     if (next) {
-      upnext.appendChild(el("div", "muted", "up next"));
+      upnext.appendChild(el("div", "muted", broadcastOn() && next.series ? "📺 up next" : "up next"));
       upnext.appendChild(
-        el("div", "upnext-title", next.series ? `${epLabel(next)} · ${next.title || next.episode_id}` : next.title || next.episode_id),
+        el(
+          "div",
+          "upnext-title",
+          next.series
+            ? // another show's episode names its show (broadcast.ts)
+              `${next.series !== job?.series ? `${next.series_title || next.series} · ` : ""}${epLabel(next)} · ${next.title || next.episode_id}`
+            : next.title || next.episode_id,
+        ),
       );
       if (downloaded) {
         const playNext = el("button", "primary", "▶ play now") as HTMLButtonElement;
@@ -1166,6 +1174,10 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
   // keep today's order fresh for the next roll-on (quiet; offline keeps the last)
   void refreshUpNext();
   const rolledOn = arrivedByRollOn(); // read before recordChoice consumes the note
+  // the broadcast (broadcast.ts) lasts as long as the player rolls on by
+  // itself; an episode picked from a list is back to one series at a time
+  if (!rolledOn) setBroadcast(false);
+  else if (broadcastOn() && job?.series) noteAired(job.series);
   // the first play of this visit is a pick: note what else was on offer
   video.addEventListener("play", () => recordChoice(episodeId), { once: true });
 

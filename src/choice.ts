@@ -87,6 +87,10 @@ export function recordSkip(
     later the same day is the same decision, not a new one. News clips are
     reached from their article, not chosen from a list — not recorded. */
 export function recordChoice(episodeId: string, now: Date = new Date()): boolean {
+  // the arrival note is for this start alone: consume it even when nothing
+  // is recorded, or a later pick from a list would read as a roll-on
+  const arrived = sessionStorage.getItem(VIA_KEY);
+  sessionStorage.removeItem(VIA_KEY);
   const jobs = getCachedJobs()?.jobs ?? [];
   const job = jobs.find((j) => j.episode_id === episodeId);
   if (!job || job.light || job.kind === "page" || job.kind === "manga") return false;
@@ -99,8 +103,6 @@ export function recordChoice(episodeId: string, now: Date = new Date()): boolean
   }
   if (sent[episodeId] === day) return false;
   const finished = finishedEpisodes(jobs, getViewLog());
-  const arrived = sessionStorage.getItem(VIA_KEY);
-  sessionStorage.removeItem(VIA_KEY);
   const event: ChoiceEvent = {
     id: newId(),
     kind: "choice",

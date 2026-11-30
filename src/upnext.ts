@@ -1,6 +1,8 @@
 // What plays next. One rule for everything the player plays (2026-11-29 —
 // box sets and standalone videos used to differ: only series rolled on):
-//   - a box-set episode → the next episode of the set (series.ts order);
+//   - a box-set episode → the next episode of the set (series.ts order) —
+//     or, while broadcasting (broadcast.ts, the 📺 button), the next show's
+//     next episode;
 //   - anything else → the next ready, unwatched video that is on the phone,
 //     in the order the server's engagement model would try them (GET /upnext
 //     — a randomised ranking, reshuffled daily), skipping what was skipped
@@ -14,6 +16,7 @@
 // and the skip button roll on to.
 
 import { api } from "./api";
+import { broadcastChain, broadcastOn } from "./broadcast";
 import { finishedEpisodes, isDone, nextEpisode } from "./series";
 import { getViewLog } from "./store";
 import { getVideoRecord } from "./video";
@@ -98,12 +101,22 @@ export function isAudioContent(j: Job, heard: ReadonlySet<string> = heardSet()):
 
 export type PlayMode = "video" | "audio";
 
+/** The broadcast's line-up after a box-set episode; empty when it is off
+    (or has nothing left to air — the set then rolls on by itself). */
+function onAir(jobs: Job[], episodeId: string, limit = 30): Job[] {
+  if (!broadcastOn()) return [];
+  return broadcastChain(jobs, { episodeId }, finishedEpisodes(jobs, getViewLog()), undefined, limit);
+}
+
 /** Everything the player would roll through after `episodeId`, in order —
     only what is on the phone (autoplay cannot wait for a download). A box
     set stops at the first episode that is not downloaded. */
 export function upNextChain(jobs: Job[], episodeId: string, mode: PlayMode = "video"): Job[] {
   const cur = jobs.find((j) => j.episode_id === episodeId);
   if (cur?.series) {
+    // broadcasting (broadcast.ts): the shows on the phone take turns
+    const aired = onAir(jobs, episodeId);
+    if (aired.length) return aired;
     const chain: Job[] = [];
     for (let n = nextEpisode(jobs, episodeId); n && getVideoRecord(n.episode_id); n = nextEpisode(jobs, n.episode_id))
       chain.push(n);
@@ -137,7 +150,7 @@ export function upNextChain(jobs: Job[], episodeId: string, mode: PlayMode = "vi
 export function nextUp(jobs: Job[], episodeId: string, mode: PlayMode = "video"): Job | null {
   const cur = jobs.find((j) => j.episode_id === episodeId);
   // a box set offers its next episode even before it is downloaded (the end
-  // card says to ⬇ it)
-  if (cur?.series) return nextEpisode(jobs, episodeId);
+  // card says to ⬇ it) — unless the broadcast has another show to air
+  if (cur?.series) return onAir(jobs, episodeId, 1)[0] ?? nextEpisode(jobs, episodeId);
   return upNextChain(jobs, episodeId, mode)[0] ?? null;
 }

@@ -63,6 +63,15 @@ APK lands at `android/app/build/outputs/apk/debug/app-debug.apk`.
   order (`src/series.ts`), the header offers ▶/⬇ for the next unwatched
   episode, and the player shows an *up next* card when an episode ends
   (autoplays after 8 s if the next one is downloaded — Settings → Playback).
+  **📺 Broadcast** (2026-11-30, `src/broadcast.ts`): the 📺 ▶ button on the
+  Series header plays the box sets on the phone like a TV channel — one
+  episode of a show, then the next show's next episode, round and round in
+  the list's order, each show in its own playlist order. Only downloaded
+  episodes air (a show sits out at its first episode that isn't on the
+  phone); the rotation resumes after the show that aired last. It lasts
+  while the player rolls on by itself (end card, ⏩, audio mode) and ends
+  when an episode is picked from a list — a row or a series' own ▶ EPnn
+  plays that one series as before.
   Swipe-delete on a series row is **phone-local**: only the video + sidecars
   leave the phone; the PC keeps everything, ⬇ brings it back.
   **A series is rated as a whole** (2026-09-20): the header and the player's

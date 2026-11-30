@@ -1071,3 +1071,5 @@ textarea.chat-input { flex: 1; min-width: 0; font: inherit; line-height: 1.5; pa
                       background: var(--card); color: var(--fg); resize: none; display: block;
                       min-height: 2.6em; }
 button.chat-send { flex: none; border-radius: 18px; padding: 8px 14px; }
+/* 📺 broadcast (broadcast.ts): on the Series section header */
+.series-head .series-tv { flex: none; }

@@ -5,7 +5,7 @@
 // a queued close-out reads as watched.
 
 import { sweepDone } from "../cleanup";
-import { noteSurface } from "../choice";
+import { noteArrival, noteSurface } from "../choice";
 import { api, ApiError } from "../api";
 import { cancelTapSync } from "../livesync";
 import {
@@ -29,6 +29,7 @@ import {
   removeEpisodeActions,
 } from "../store";
 import { flushOutbox } from "../sync";
+import { broadcastStart, setBroadcast } from "../broadcast";
 import { currentSeason, epLabel, finishedEpisodes, groupSeries, isDone, isSeries, nextThumb, nextToWatch, seasonsOf } from "../series";
 import type { SeriesGroup } from "../series";
 import { filterJobs, listControls, sortJobs } from "../listfilter";
@@ -645,6 +646,20 @@ export function seriesSection(
     "Series",
     `${groups.length} · ${onPhone.length} on phone`,
   );
+  // 📺 broadcast (broadcast.ts): the shows on the phone taking turns, one
+  // episode each, like a TV channel. Starts where the rotation left off.
+  const first = broadcastStart(groups.flatMap((g) => g.episodes), finished);
+  if (first) {
+    const tv = el("a", "small btn series-tv", "📺 ▶") as HTMLAnchorElement;
+    tv.title = "broadcast — cycle through the series on the phone";
+    tv.href = `#/player/${encodeURIComponent(first.episode_id)}`;
+    tv.addEventListener("click", (e) => {
+      e.stopPropagation();
+      setBroadcast(true);
+      noteArrival("auto"); // the channel chose the episode, not a tap on its row
+    });
+    section.head.appendChild(tv);
+  }
   const shelf = (key: string, title: string, list: SeriesGroup[], defaultCollapsed: boolean) => {
     if (!list.length) return;
     const sub = collapsible(key, "series-shelf", title, `${list.length}`, defaultCollapsed);

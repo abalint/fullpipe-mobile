@@ -979,8 +979,15 @@ describe("seriesSection (the queue's collapsible Series shelf)", () => {
     const section = seriesSection(groups, () => {})!;
     expect(section.classList.contains("series-section")).toBe(true);
     expect(section.querySelector(":scope > .series-head .series-title")!.textContent).toBe("Series");
-    expect(section.querySelector(":scope > .series-head .muted:last-child")!.textContent)
+    expect(section.querySelector(":scope > .series-head .series-title + .muted")!.textContent)
       .toBe("2 · 1 on phone");
+    // 📺 broadcast: starts at the one episode that can air, and switches the mode on
+    const tv = section.querySelector<HTMLAnchorElement>(":scope > .series-head .series-tv")!;
+    expect(tv.getAttribute("href")).toBe("#/player/ser_alpha_e01");
+    tv.addEventListener("click", (e) => e.preventDefault());
+    tv.click();
+    expect(localStorage.getItem("fp.broadcast.on")).toBe("1");
+    expect(section.classList.contains("collapsed")).toBe(false); // the tap did not fold the section
     const shelves = [...section.querySelectorAll(":scope > .series-body > .series-shelf")];
     expect(shelves.map((s) => s.querySelector(".series-title")!.textContent)).toEqual([
       "On phone", "Not on phone",
