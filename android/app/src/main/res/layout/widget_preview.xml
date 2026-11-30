@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_bg" android:clipToOutline="true"
+    android:orientation="vertical" android:padding="12dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="48dp"
+        android:gravity="center_vertical" android:orientation="horizontal">
+        <ImageView android:layout_width="48dp" android:layout_height="48dp" android:padding="11dp"
+            android:background="@drawable/widget_play_bg" android:src="@drawable/ic_w_play"
+            android:tint="@color/widget_on_accent" />
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:layout_marginStart="10dp" android:orientation="vertical">
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:singleLine="true" android:text="聴く" android:textColor="@color/widget_fg"
+                android:textSize="14sp" android:textStyle="bold" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:singleLine="true" android:text="12本 · 今日 42分"
+                android:textColor="@color/widget_muted" android:textSize="11sp" />
+        </LinearLayout>
+        <ImageView android:layout_width="48dp" android:layout_height="48dp" android:padding="12dp"
+            android:src="@drawable/ic_w_clips" android:tint="@color/widget_fg" />
+        <ImageView android:layout_width="48dp" android:layout_height="48dp" android:padding="12dp"
+            android:src="@drawable/ic_w_watch" android:tint="@color/widget_fg" />
+        <ImageView android:layout_width="48dp" android:layout_height="48dp" android:padding="12dp"
+            android:src="@drawable/ic_w_news" android:tint="@color/widget_fg" />
+    </LinearLayout>
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="8dp" android:text="テック" android:textColor="@color/widget_accent"
+        android:textSize="11sp" android:textStyle="bold" />
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:maxLines="2" android:text="今日のニュースの見出しがここに表示されます"
+        android:textColor="@color/widget_fg" android:textSize="14sp" />
+</LinearLayout>

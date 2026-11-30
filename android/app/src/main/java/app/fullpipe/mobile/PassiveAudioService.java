@@ -50,6 +50,9 @@ public class PassiveAudioService extends Service {
     static final String ACTION_NEXT = "app.fullpipe.mobile.passive.NEXT";
     static final String ACTION_PREV = "app.fullpipe.mobile.passive.PREV";
     static final String ACTION_STOP = "app.fullpipe.mobile.passive.STOP";
+    /** The home-screen widget's ▶: play/pause what is loaded, else start the
+        Listen queue from the widget's snapshot (works with the webview dead). */
+    static final String ACTION_WIDGET_PLAY = "app.fullpipe.mobile.passive.WIDGET_PLAY";
 
     private static final String CHANNEL_ID = "passive_audio";
     private static final int NOTIF_ID = 41;
@@ -290,19 +293,14 @@ public class PassiveAudioService extends Service {
         if (ACTION_LOAD.equals(action)) {
             Load load = pendingLoad;
             pendingLoad = null;
-            if (load != null && !load.tracks.isEmpty()) {
-                tracks.clear();
-                tracks.addAll(load.tracks);
-                speed = load.speed;
-                logKind = load.kind;
-                int start = Math.max(0, Math.min(load.startIndex, tracks.size() - 1));
-                // the video-position hint belongs to the episode you actually
-                // asked for; the rest of the queue starts where the service's
-                // own persisted position says, or at the top
-                for (int t = 0; t < tracks.size(); t++) {
-                    if (t != start) tracks.get(t).startMs = 0;
-                }
-                startAt(start, load.startPositionMs);
+            begin(load);
+        } else if (ACTION_WIDGET_PLAY.equals(action)) {
+            if (!tracks.isEmpty()) {
+                toggle();
+            } else {
+                Load load = WidgetStore.listenLoad(this);
+                if (load != null) begin(load);
+                else stopPlayback(); // nothing on the phone to play
             }
         } else if (ACTION_TOGGLE.equals(action)) {
             toggle();
@@ -317,6 +315,22 @@ public class PassiveAudioService extends Service {
     }
 
     // --- playback ----------------------------------------------------------
+
+    private void begin(Load load) {
+        if (load == null || load.tracks.isEmpty()) return;
+        tracks.clear();
+        tracks.addAll(load.tracks);
+        speed = load.speed;
+        logKind = load.kind;
+        int start = Math.max(0, Math.min(load.startIndex, tracks.size() - 1));
+        // the video-position hint belongs to the episode you actually
+        // asked for; the rest of the queue starts where the service's
+        // own persisted position says, or at the top
+        for (int t = 0; t < tracks.size(); t++) {
+            if (t != start) tracks.get(t).startMs = 0;
+        }
+        startAt(start, load.startPositionMs);
+    }
 
     private void startAt(int i) {
         startAt(i, 0);
@@ -583,7 +597,7 @@ public class PassiveAudioService extends Service {
         return index >= 0 && index < tracks.size() ? tracks.get(index).episodeId : null;
     }
 
-    private String currentTitle() {
+    String currentTitle() {
         return index >= 0 && index < tracks.size() ? tracks.get(index).title : "";
     }
 
@@ -626,6 +640,7 @@ public class PassiveAudioService extends Service {
         goForeground();
         StateListener l = stateListener;
         if (l != null) l.onStateChanged();
+        FullpipeWidget.onPlayback(this);
     }
 
     private PendingIntent serviceIntent(String action) {
@@ -669,6 +684,7 @@ public class PassiveAudioService extends Service {
         abandonFocus();
         session.release();
         instance = null;
+        FullpipeWidget.onPlayback(this);
         super.onDestroy();
     }
 

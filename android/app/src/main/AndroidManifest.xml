@@ -50,6 +50,19 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- home-screen widget: listen button, headlines, clips, ready videos -->
+        <receiver
+            android:name=".FullpipeWidget"
+            android:exported="true"
+            android:label="@string/widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/fullpipe_widget_info" />
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_bg" android:clipToOutline="true"
+    android:orientation="vertical" android:padding="12dp">
+    <include layout="@layout/widget_header" />
+    <FrameLayout android:layout_width="match_parent" android:layout_height="4dp" />
+    <ViewFlipper android:id="@+id/w_flip"
+        android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:autoStart="true" android:flipInterval="8000"
+        android:inAnimation="@android:anim/fade_in" android:outAnimation="@android:anim/fade_out" />
+    <FrameLayout android:id="@+id/w_static"
+        android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:visibility="gone" />
+    <LinearLayout android:id="@+id/w_shows"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" />
+</LinearLayout>

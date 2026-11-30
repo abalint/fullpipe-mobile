@@ -31,6 +31,7 @@
 // pulled in the background after the list loads (news.ts), so a page synced
 // over the morning wifi reads without the server.
 
+import { WIDGET_ARTICLE_KEY } from "../widget";
 import { sweepDone } from "../cleanup";
 import { noteSurface } from "../choice";
 import { api, ApiError } from "../api";
@@ -639,6 +640,16 @@ export function frontView(dateArg?: string): HTMLElement {
     for (const row of edition.items)
       if (showHidden || !isDismissed(row)) list.appendChild(rowNode(row, opened));
     paintProgress();
+    // a widget headline was tapped: open that article (once)
+    const want = sessionStorage.getItem(WIDGET_ARTICLE_KEY);
+    const target = want
+      ? [...list.querySelectorAll<HTMLElement>(".fp-item")].find((n) => n.dataset.id === want)
+      : undefined;
+    if (target) {
+      sessionStorage.removeItem(WIDGET_ARTICLE_KEY);
+      target.querySelector<HTMLElement>(".fp-head")?.click();
+      target.scrollIntoView?.({ block: "start" });
+    }
   }
 
   async function load(): Promise<void> {

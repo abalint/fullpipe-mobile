@@ -25,6 +25,7 @@ import { nowPlayingStrip } from "./nowplaying";
 import { pullSavedPositions } from "./video";
 import { installDownloads } from "./downloads";
 import { ambienceStrip } from "./views/ambience-panel";
+import { installWidget } from "./widget";
 
 const outlet = document.getElementById("outlet")!;
 
@@ -144,6 +145,9 @@ void hydratePrepCache().then(route, route);
 installAutoFlush(() => {
   if (location.hash.startsWith("#/queue") || !location.hash) route();
 });
+
+// home-screen widget: its taps arrive as routes, and it shows what we hand it
+installWidget(route);
 
 // share-sheet → queue screen, which auto-enqueues the pending URL
 installShareTarget((url) => {
