@@ -1,6 +1,7 @@
 // App shell: hash router + the menu drawer (☰, top left). Tabs: queue / clips (the swipe feed) / news (the front page) /
-// listen / read (manga) / journal / progress / settings; player
-// and manga routes carry an episode id, the front page an optional day.
+// listen / read (manga) / chat / journal / progress / settings; player
+// and manga routes carry an episode id, the front page an optional day,
+// the chat an optional conversation id.
 
 import "./style.css";
 import { queueView } from "./views/queue";
@@ -12,6 +13,7 @@ import { playerView } from "./views/player";
 import { settingsView } from "./views/settings";
 import { statsView } from "./views/stats";
 import { journalView } from "./views/journal";
+import { chatView } from "./views/chat";
 import { confirmView } from "./views/confirm";
 import { wordListView } from "./views/wordlist";
 import { clipsView } from "./views/clips";
@@ -87,6 +89,7 @@ function route(): void {
   else if (view === "listen") node = passiveView();
   else if (view === "progress") node = statsView();
   else if (view === "journal") node = journalView();
+  else if (view === "chat") node = chatView(arg || undefined);
   else if (view === "confirm") node = confirmView();
   else if (view === "list" && (arg === "interest" || arg === "should_know"))
     node = wordListView(arg);

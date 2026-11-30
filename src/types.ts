@@ -782,3 +782,53 @@ export interface UpNext {
   scores: Record<string, number>;
   policy: { name: string; tau: number; day: string };
 }
+
+// ---- chat (the Chat tab — fullPipe tools/chat.py, server/chat.py) ----------------
+
+/** One block of what the agent wrote: the user's message as a native would
+    write it ("fix"), or the reply. `index` is its slot on the conversation's
+    pseudo-clock (× page_secs); `lines` are runs of sentence idxs into the
+    conversation's /transcript, as a news block's are. */
+export interface ChatBlock {
+  role: "fix" | "reply";
+  index: number;
+  lines: number[][];
+}
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  at: string;
+  /** user messages: waiting for the agent · answered · the turn failed */
+  state?: "pending" | "answered" | "failed";
+  error?: string;
+  /** assistant messages */
+  fix?: string | null;
+  blocks?: ChatBlock[];
+  reply_to?: string[];
+}
+
+/** GET /chat/{id}. `busy` = the agent still owes an answer; `rev` moves on
+    every change. Tokens ride in /transcript/<episode_id>. */
+export interface ChatConversation {
+  id: string;
+  episode_id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  rev: number;
+  busy: boolean;
+  page_secs: number;
+  block_count: number;
+  messages: ChatMessage[];
+}
+
+export interface ChatSummary {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  messages: number;
+  busy: boolean;
+}

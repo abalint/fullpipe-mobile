@@ -26,6 +26,8 @@ import type {
   UpNext,
   ViewSegment,
   JournalEntry,
+  ChatConversation,
+  ChatSummary,
 } from "./types";
 import { getSettings } from "./store";
 import type { AmbienceCatalog } from "./ambience";
@@ -185,6 +187,15 @@ export const api = {
     request<{ id: string; updated: boolean }>(
       "/journal", { method: "POST", body: JSON.stringify({ id, text, created_at, updated_at }) }),
   getJournal: () => request<{ entries: JournalEntry[] }>("/journal"),
+  // chat (Chat tab): the server hands each message to the conversation's
+  // agent session; the answer arrives on getChat (poll `rev` while `busy`)
+  listChats: () => request<{ conversations: ChatSummary[] }>("/chat"),
+  getChat: (id: string) => request<ChatConversation>(`/chat/${encodeURIComponent(id)}`),
+  postChatMessage: (chatId: string, msg: { id: string; text: string; at: string }) =>
+    request<ChatConversation>(`/chat/${encodeURIComponent(chatId)}/messages`, {
+      method: "POST",
+      body: JSON.stringify(msg),
+    }),
   deleteJournal: (id: string) =>
     request<{ id: string; deleted: boolean }>(`/journal/${encodeURIComponent(id)}`,
       { method: "DELETE" }),

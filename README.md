@@ -31,7 +31,7 @@ src/
 ├── manga-ink.ts       reader ink measurement: a line's glyph runs from the scan's pixels, so spans sit on the printed characters
 ├── prep-render.ts     token / ruby markup shared by the player overlay, popup and reader
 ├── share.ts           JS side of the share-sheet target
-├── views/             queue · clips (the swipe feed — fullPipe/MOBILE.md, Clips tab) · player · passive · pages (the Read tab: manga + 5ch) · reader (5ch) · manga-reader · stats · confirm · settings
+├── views/             chat (the AI conversation — fullPipe/MOBILE.md, Chat tab) · queue · clips (the swipe feed — fullPipe/MOBILE.md, Clips tab) · player · passive · pages (the Read tab: manga + 5ch) · reader (5ch) · manga-reader · stats · confirm · settings
 ├── demo-prep.json     fixture (from render/demo-prep.html) — Settings → "Load demo prep doc" (opens in the player)
 └── smoke.test.ts      DOM smoke tests (vitest + happy-dom)
 ```
