@@ -3,7 +3,7 @@
 
 import { beforeEach, describe, expect, it } from "vitest";
 import { noteArrival, noteSurface, offeredNow, recordChoice, recordSkip } from "./choice";
-import { nextUp, noteSkipped } from "./upnext";
+import { nextUp, noteHeard, noteSkipped, upNextChain } from "./upnext";
 import { cacheJobs, getOutbox } from "./store";
 import type { BehaviorEvent, ChoiceEvent, Job } from "./types";
 
@@ -113,6 +113,27 @@ describe("nextUp", () => {
     onPhone("yt_clip", "yt_shelved", "yt_watched", "ser_s_e02", "page_x");
     noteSkipped("yt_b");
     expect(nextUp(jobs, "yt_a")).toBeNull();
+  });
+
+  it("watching never rolls on to audio content; listening takes it first", () => {
+    const jobs = [job("yt_a"), job("yt_pod", { format: "podcast" }), job("yt_half"), job("yt_v"), job("yt_drama", { format: "audio-drama" })];
+    onPhone("yt_a", "yt_pod", "yt_half", "yt_v", "yt_drama");
+    localStorage.setItem("fp.upnext", JSON.stringify({ order: ["yt_half", "yt_pod", "yt_v", "yt_drama"], scores: {}, policy: {} }));
+    expect(nextUp(jobs, "yt_a")?.episode_id).toBe("yt_half");
+    noteHeard("yt_half", true); // half-heard in the player's audio mode
+    expect(upNextChain(jobs, "yt_a").map((j) => j.episode_id)).toEqual(["yt_v"]);
+    expect(upNextChain(jobs, "yt_a", "audio").map((j) => j.episode_id)).toEqual(["yt_half", "yt_pod", "yt_drama", "yt_v"]);
+    noteHeard("yt_half", false); // played on screen again — a video again
+    expect(nextUp(jobs, "yt_a")?.episode_id).toBe("yt_half");
+    // nothing but audio content left: watching stops rather than switch
+    expect(nextUp([jobs[0], jobs[1]], "yt_a")).toBeNull();
+    expect(nextUp([jobs[0], jobs[1]], "yt_a", "audio")?.episode_id).toBe("yt_pod");
+  });
+
+  it("a box set queues the following downloaded episodes for audio mode", () => {
+    const jobs = [job("s_e1", { series: "s", ep_no: 1 }), job("s_e2", { series: "s", ep_no: 2 }), job("s_e3", { series: "s", ep_no: 3 }), job("s_e4", { series: "s", ep_no: 4 })];
+    onPhone("s_e2", "s_e4"); // e3 is not downloaded: the chain stops before it
+    expect(upNextChain(jobs, "s_e1", "audio").map((j) => j.episode_id)).toEqual(["s_e2"]);
   });
 
   it("falls back to the list's own order with no server order cached", () => {

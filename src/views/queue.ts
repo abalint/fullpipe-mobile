@@ -43,8 +43,7 @@ import {
   watchDownloads,
 } from "../downloads";
 import { allProgress, downloadAll, onAllProgress, progressLine } from "../downloadall";
-import type { FollowState, Job, JobState, SeriesRating } from "../types";
-import { FOLLOW_OPTIONS, SURVEY_AXES } from "../types";
+import type { Job, JobState, SeriesRating } from "../types";
 
 const STAGE1: JobState[] = ["downloading", "transcribing", "tokenizing"];
 // states where Stage 1 has (or may have) a staged video on the server
@@ -254,181 +253,93 @@ export function verdictBar(rating: number | null | undefined, onRate: (r: number
   return bar;
 }
 
-// The six taste tags (fullPipe DESIGN.md — Taste metadata), grouped by valence.
-// Shown in full whenever a rating exists (never valence-filtered): the
-// informative combos are cross-valence, e.g. 4★ · Fascinating · Over my head.
-const TAG_GROUPS: { key: string; label: string; tags: [string, string][] }[] = [
-  { key: "pos", label: "liked", tags: [["fascinating", "Fascinating"], ["loved_format", "Loved the format"]] },
-  {
-    key: "neg",
-    label: "didn't",
-    tags: [
-      ["already_knew", "Already knew it"],
-      ["over_my_head", "Over my head"],
-      ["didnt_grab", "Didn't grab me"],
-      ["format_miss", "Format didn't land"],
-    ],
-  },
-];
+/** What a rating widget exposes so a second pair of thumbs (the player's
+    end card) can drive the same verdict instead of keeping its own. */
+export interface ThumbsHandle {
+  /** the verdict as thumbs: -2 👎👎 · -1 👎 · 1 👍 · 2 👍👍 · null unrated */
+  thumb(): SeriesRating | null;
+  /** a tap on 👍 (1) or 👎 (-1): same cycle, same outbox write as the widget's own buttons */
+  tap(dir: 1 | -1): void;
+}
+export type RatingEl = HTMLElement & ThumbsHandle;
 
-/** A labelled 1-5 pip row (SURVEY.md) — the graded survey axes reuse the star's
-    out-of-5 metaphor. Re-tapping the current value clears the axis. */
-function pipRow(
-  label: string,
-  value: number | undefined,
-  onSet: (v: number | undefined) => void,
-): HTMLElement {
-  const row = el("div", "axis");
-  row.appendChild(el("span", "axislabel", label));
-  const pips = el("div", "pips");
-  for (let n = 1; n <= 5; n++) {
-    const on = value != null && n <= value;
-    const b = el("button", `pip${on ? " on" : ""}`) as HTMLButtonElement;
-    b.setAttribute("aria-label", `${label} ${n}`);
-    b.addEventListener("click", () => onSet(n === value ? undefined : n));
-    pips.appendChild(b);
+/** A 👎 / 👍 pair that owns no state: it shows and moves whatever `handle()`
+    currently returns (the player re-mounts its rating block when the server
+    row arrives, hence a getter). `onTap` runs after each tap. */
+export function thumbPair(handle: () => ThumbsHandle | undefined, onTap?: () => void): HTMLElement {
+  const wrap = el("div", "thumbs");
+  const buttons: [1 | -1, HTMLButtonElement][] = [];
+  const paint = () => {
+    const cur = handle()?.thumb() ?? null;
+    for (const [dir, b] of buttons) {
+      const on = cur != null && Math.sign(cur) === dir;
+      const dbl = on && Math.abs(cur!) === 2;
+      b.classList.toggle("on", on);
+      b.classList.toggle("dbl", dbl);
+      b.textContent = (dir > 0 ? "👍" : "👎").repeat(dbl ? 2 : 1);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    }
+  };
+  for (const dir of [-1, 1] as const) {
+    const b = el("button", `thumb ${dir > 0 ? "up" : "down"}`) as HTMLButtonElement;
+    b.title = dir > 0 ? "Thumbs up — tap again for double" : "Thumbs down — tap again for double";
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      handle()?.tap(dir);
+      paint();
+      onTap?.();
+    });
+    buttons.push([dir, b]);
+    wrap.appendChild(b);
   }
-  row.appendChild(pips);
-  return row;
+  paint();
+  return wrap;
 }
 
-/** The post-watch survey (SURVEY.md) as one self-contained control:
-    - overall **star** (re-tap clears, which clears the video axes/chips/note);
-    - graded **axes** (Topic/Presenter/Audio/Speech/Difficulty), shown once rated;
-    - taste **chips** (multi-select);
-    - a **note** field; and
-    - a **channel follow** control that is ALWAYS shown and survives a star clear
-      (it's a per-channel intent, not a video verdict).
-    Writes are debounced through the outbox (offline they wait; the client
-    review_id keeps replays idempotent) and append a review to the taste log —
-    re-rating never overwrites; the on-read verdict takes the latest. A pending
-    unsynced review overrides the initial values so an offline re-open shows what
-    you actually picked. `onInteract` fires on any tap (lets prep cancel its
-    post-watch auto-return); `onQueued` fires when the review is stuck offline. */
+/** A video's verdict as one self-contained control: the 👎 / 👍 pair and
+    nothing else (2026-11-30 — the survey's axes, chips, note and channel
+    follow are gone from the phone; taste is read from the thumbs and from
+    behaviour). Writes are debounced through the outbox (offline they wait;
+    the client review_id keeps replays idempotent) and append a review to the
+    taste log — re-rating never overwrites; the on-read verdict takes the
+    latest. A pending unsynced verdict overrides the initial value so an
+    offline re-open shows what you actually picked. `onInteract` fires on any
+    tap; `onQueued` fires when the review is stuck offline. */
 export function ratingBlock(
   episodeId: string,
   initialRating: number | null | undefined,
-  initialTags: string[],
   onInteract?: () => void,
   onQueued?: () => void,
-  initialAxes: Record<string, number> = {},
-  initialFollow: FollowState | null = null,
-): HTMLElement {
+): RatingEl {
   const wrap = el("div", "rating");
   const pending = pendingRating(episodeId);
   let rating: number | null = pending ? pending.rating : (initialRating ?? null);
-  const tags = new Set<string>(pending ? pending.tags : initialTags);
-  const axes = new Map<string, number>(Object.entries(pending ? pending.axes : initialAxes));
-  let follow: FollowState | null = pending ? pending.follow : initialFollow;
-  let note = pending ? pending.note : "";
   let timer: ReturnType<typeof setTimeout> | undefined;
-
   const send = () => {
     if (timer) clearTimeout(timer);
     const r = rating;
-    const t = [...tags];
-    const a = Object.fromEntries(axes);
-    const f = follow;
-    const n = note;
     timer = setTimeout(() => {
-      queueRating(episodeId, r, t, a, f, n);
+      queueRating(episodeId, r, []);
       void flushOutbox().then((res) => {
         if (res.error && pendingRating(episodeId)) onQueued?.();
       });
-    }, 450); // coalesce rapid taps into a single review batch
+    }, 450); // coalesce the 👍 → 👍👍 double-tap into one review
   };
-
-  // --- taste chips ---
-  const tagWrap = el("div", "tagpicker");
-  const tagButtons = new Map<string, HTMLButtonElement>();
-  for (const group of TAG_GROUPS) {
-    const g = el("div", `taggroup ${group.key}`);
-    g.appendChild(el("span", "taglabel", group.label));
-    for (const [slug, label] of group.tags) {
-      const b = el("button", "tag", label) as HTMLButtonElement;
-      if (tags.has(slug)) b.classList.add("on");
-      b.addEventListener("click", () => {
-        onInteract?.();
-        if (tags.has(slug)) tags.delete(slug);
-        else tags.add(slug);
-        b.classList.toggle("on", tags.has(slug));
-        send();
-      });
-      tagButtons.set(slug, b);
-      g.appendChild(b);
-    }
-    tagWrap.appendChild(g);
-  }
-
-  // --- graded axes ---
-  const axesHost = el("div", "axes");
-  const renderAxes = () => {
-    axesHost.textContent = "";
-    for (const [key, label] of SURVEY_AXES) {
-      axesHost.appendChild(
-        pipRow(label, axes.get(key), (v) => {
-          onInteract?.();
-          if (v == null) axes.delete(key);
-          else axes.set(key, v);
-          renderAxes();
-          send();
-        }),
-      );
-    }
+  const render = () => {
+    wrap.textContent = "";
+    wrap.appendChild(verdictBar(rating, rate));
   };
-  renderAxes();
-
-  // --- free note ---
-  const noteBox = el("textarea", "note") as HTMLTextAreaElement;
-  noteBox.rows = 2;
-  noteBox.placeholder = "a line on why (optional)…";
-  noteBox.value = note;
-  noteBox.addEventListener("input", () => {
+  const rate = (r: number) => {
     onInteract?.();
-    note = noteBox.value;
+    rating = r; // a thumb only ever moves the verdict; nothing clears it
+    render();
     send();
-  });
-
-  // Video-scoped controls (axes/chips/note) only make sense once rated.
-  const videoWrap = el("div", "videosurvey");
-  videoWrap.append(tagWrap, axesHost, noteBox);
-  const showVideoSurvey = () => (videoWrap.style.display = rating == null ? "none" : "");
-
-  // --- channel follow (always shown; independent of the star) ---
-  const followWrap = el("div", "follow");
-  followWrap.appendChild(el("span", "followlabel", "Channel"));
-  const followButtons = new Map<FollowState, HTMLButtonElement>();
-  for (const [state, label] of FOLLOW_OPTIONS) {
-    const b = el("button", `followbtn ${state}`, label) as HTMLButtonElement;
-    if (follow === state) b.classList.add("on");
-    b.addEventListener("click", () => {
-      onInteract?.();
-      follow = follow === state ? null : state;
-      for (const [s, btn] of followButtons) btn.classList.toggle("on", follow === s);
-      send();
-    });
-    followButtons.set(state, b);
-    followWrap.appendChild(b);
-  }
-
-  const starsHost = el("div");
-  const renderStars = () => {
-    starsHost.textContent = "";
-    starsHost.appendChild(
-      verdictBar(rating, (r) => {
-        onInteract?.();
-        rating = r; // a thumb only ever moves the verdict; nothing clears it
-        renderStars();
-        showVideoSurvey();
-        send();
-      }),
-    );
   };
-
-  renderStars();
-  showVideoSurvey();
-  wrap.append(starsHost, videoWrap, followWrap);
-  return wrap;
+  render();
+  return Object.assign(wrap, {
+    thumb: () => thumbOfStar(rating),
+    tap: (dir: 1 | -1) => rate(STAR_OF_THUMB[nextThumb(thumbOfStar(rating), dir)]),
+  });
 }
 
 /** A whole-series thumbs verdict (2026-09-20): two buttons, 👎 and 👍. A
@@ -442,7 +353,7 @@ export function thumbsBlock(
   initial: SeriesRating | null | undefined,
   onInteract?: () => void,
   onQueued?: () => void,
-): HTMLElement {
+): RatingEl {
   const wrap = el("div", "thumbs");
   const pending = pendingSeriesRating(series);
   let rating: SeriesRating | null = pending ? pending.rating : (initial ?? null);
@@ -473,16 +384,19 @@ export function thumbsBlock(
     b.title = dir > 0 ? "Thumbs up — tap again for double" : "Thumbs down — tap again for double";
     b.addEventListener("click", (e) => {
       e.stopPropagation(); // sits inside the collapsible header
-      onInteract?.();
-      rating = nextThumb(rating, dir);
-      paint();
-      send();
+      tap(dir);
     });
     buttons.push([dir, b]);
     wrap.appendChild(b);
   }
+  const tap = (dir: 1 | -1) => {
+    onInteract?.();
+    rating = nextThumb(rating, dir);
+    paint();
+    send();
+  };
   paint();
-  return wrap;
+  return Object.assign(wrap, { thumb: () => rating, tap });
 }
 
 export function jobRow(
@@ -539,22 +453,11 @@ export function jobRow(
 
   // ratable once curation has written the episode to the ledger — including
   // before watched, so a dud can be rated and swiped away without ever
-  // pushing its cards. Series episodes carry no per-episode survey: the
+  // pushing its cards. Series episodes carry no per-episode verdict: the
   // box set is rated as a whole on its header (thumbsBlock, 2026-09-20).
   if (RATABLE.includes(state) && !isSeries(job)) {
-    // ratingBlock keeps its own state (star + tags) so tapping never triggers a
-    // full list reload that would collapse the picker mid-selection.
-    main.appendChild(
-      ratingBlock(
-        job.episode_id,
-        job.rating,
-        job.tags ?? [],
-        onRatingTouch,
-        undefined,
-        job.axes ?? {},
-        job.follow ?? null,
-      ),
-    );
+    // ratingBlock keeps its own state so tapping never triggers a full list reload
+    main.appendChild(ratingBlock(job.episode_id, job.rating, onRatingTouch));
   }
   row.appendChild(main);
 

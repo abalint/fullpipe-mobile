@@ -593,23 +593,6 @@ export interface TapBatch {
     seed even when the video that earned it was mediocre. */
 export type FollowState = "block" | "less" | "neutral" | "more";
 
-/** The graded 1-5 survey axes (SURVEY.md §2), in display order. Each is its own
-    vector — a 5 on `difficulty` means "too hard", not "good". */
-export const SURVEY_AXES: [key: string, label: string][] = [
-  ["topic_pull", "Topic"],
-  ["presenter", "Presenter"],
-  ["audio_fidelity", "Audio"],
-  ["speech_clarity", "Speech"],
-  ["difficulty", "Difficulty"],
-];
-
-export const FOLLOW_OPTIONS: [state: FollowState, label: string][] = [
-  ["block", "Block"],
-  ["less", "Less"],
-  ["neutral", "—"],
-  ["more", "More"],
-];
-
 /** Where playback time was spent: the in-app player (active watching) or
     the background passive-audio service (passive listening). Kept apart —
     they are different kinds of exposure. */

@@ -23,6 +23,16 @@ export function noteArrival(via: "auto" | "skip"): void {
   }
 }
 
+/** Whether the player is being opened by a roll-on (autoplay / skip) rather
+    than a tap in a list. Does not consume the note — recordChoice does. */
+export function arrivedByRollOn(): boolean {
+  try {
+    return sessionStorage.getItem(VIA_KEY) != null;
+  } catch {
+    return false;
+  }
+}
+
 /** Lists call this when they render, so a later pick knows where it was made. */
 export function noteSurface(surface: "queue" | "front" | "listen"): void {
   try {

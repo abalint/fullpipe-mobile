@@ -366,15 +366,17 @@ public class PassiveAudioService extends Service {
             startTicks();
             publish();
         });
-        // repeat-all: the whole point is looping relistens
+        // the Listen queue is repeat-all (the whole point is looping
+        // relistens); a "watch" playlist — the video player's audio mode and
+        // what it rolls on to — plays through once and stops
         player.setOnCompletionListener(mp -> {
             // finished → next relisten starts fresh. A 0 rather than a removal:
             // the webview reads it as "cleared" and drops its own copy too
             positions.edit().putLong(track.episodeId, 0).apply();
-            startAt(index + 1);
+            advance();
         });
         player.setOnErrorListener((mp, what, extra) -> {
-            startAt(index + 1);
+            advance();
             return true;
         });
         player.prepareAsync();
@@ -443,8 +445,21 @@ public class PassiveAudioService extends Service {
         }
     }
 
+    /** A "watch" playlist never wraps: its last track is the end. */
+    private boolean atEnd() {
+        return "watch".equals(logKind) && index + 1 >= tracks.size();
+    }
+
+    /** The current track is over (finished, or unplayable): on to the next,
+        or stop when a watch playlist has run out — it must not start the
+        same episode again. */
+    private void advance() {
+        if (atEnd()) stopPlayback();
+        else startAt(index + 1);
+    }
+
     void next() {
-        if (!tracks.isEmpty()) startAt(index + 1);
+        if (!tracks.isEmpty() && !atEnd()) startAt(index + 1);
     }
 
     /** Restart the current track when it's underway, else the previous one.
@@ -537,6 +552,14 @@ public class PassiveAudioService extends Service {
 
     int getIndex() {
         return index;
+    }
+
+    int getCount() {
+        return tracks.size();
+    }
+
+    String getKind() {
+        return logKind;
     }
 
     float getSpeed() {

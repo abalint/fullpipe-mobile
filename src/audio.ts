@@ -25,6 +25,9 @@ export interface PassiveAudioState {
   running: boolean; // service alive with a playlist loaded
   playing: boolean;
   index: number;
+  count?: number; // tracks in the playlist
+  kind?: ViewKind; // "listen" = the Listen tab's looping queue · "watch" = the
+  // player's audio mode, which plays through once and stops
   episodeId?: string;
   speed?: number;
   positionMs?: number; // current track position — hands back to the video player

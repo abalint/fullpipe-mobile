@@ -5,6 +5,11 @@
 //     in the order the server's engagement model would try them (GET /upnext
 //     — a randomised ranking, reshuffled daily), skipping what was skipped
 //     this session. With no order cached it falls back to the list's own.
+// What is being done right now narrows it (2026-11-30): while WATCHING, the
+// roll-on never lands on audio content — a podcast / radio / audio-drama, or
+// anything last followed in the player's audio mode (the half-heard podcast
+// is for the ears, not the next thing to look at). While LISTENING (audio
+// mode) everything is eligible, audio content first.
 // The lists are never reordered or locked: this only decides what autoplay
 // and the skip button roll on to.
 
@@ -57,12 +62,56 @@ export function noteSkipped(ep: string): void {
 
 const READY = ["prepared", "curating", "staged", "reconciled"];
 
-/** The video to roll on to after `episodeId`, or null when nothing is next. */
-export function nextUp(jobs: Job[], episodeId: string): Job | null {
+const HEARD_KEY = "fp.audio.heard"; // episodes last followed in audio mode
+
+function heardSet(): Set<string> {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(HEARD_KEY) ?? "[]") as string[]);
+  } catch {
+    return new Set();
+  }
+}
+
+/** Note how an episode was last followed: by ear (the player's audio mode)
+    or by eye. Only the latest counts — a video played on screen again is a
+    video again. */
+export function noteHeard(ep: string, heard: boolean): void {
+  const s = heardSet();
+  if (s.has(ep) === heard) return;
+  if (heard) s.add(ep);
+  else s.delete(ep);
+  try {
+    localStorage.setItem(HEARD_KEY, JSON.stringify([...s].slice(-200)));
+  } catch {
+    /* ignore */
+  }
+}
+
+// /immerse's production-style labels that mean "nothing to look at":
+// podcast · radio · talk-radio · audio-drama · audio-only · audiobook-reading · 朗読
+const AUDIO_FORMAT = /podcast|radio|audio|朗読/i;
+
+/** Audio content: made for the ears, or last followed that way. */
+export function isAudioContent(j: Job, heard: ReadonlySet<string> = heardSet()): boolean {
+  return AUDIO_FORMAT.test(j.format ?? "") || heard.has(j.episode_id);
+}
+
+export type PlayMode = "video" | "audio";
+
+/** Everything the player would roll through after `episodeId`, in order —
+    only what is on the phone (autoplay cannot wait for a download). A box
+    set stops at the first episode that is not downloaded. */
+export function upNextChain(jobs: Job[], episodeId: string, mode: PlayMode = "video"): Job[] {
   const cur = jobs.find((j) => j.episode_id === episodeId);
-  if (cur?.series) return nextEpisode(jobs, episodeId);
+  if (cur?.series) {
+    const chain: Job[] = [];
+    for (let n = nextEpisode(jobs, episodeId); n && getVideoRecord(n.episode_id); n = nextEpisode(jobs, n.episode_id))
+      chain.push(n);
+    return chain;
+  }
   const finished = finishedEpisodes(jobs, getViewLog());
   const skipped = skippedThisSession();
+  const heard = heardSet();
   const ok = (j: Job) =>
     j.episode_id !== episodeId &&
     j.kind !== "page" &&
@@ -73,12 +122,22 @@ export function nextUp(jobs: Job[], episodeId: string): Job | null {
     READY.includes(j.state) &&
     !isDone(j, finished) &&
     !skipped.has(j.episode_id) &&
-    !!getVideoRecord(j.episode_id); // autoplay cannot wait for a download
-  const pool = jobs.filter(ok);
-  if (!pool.length) return null;
+    (mode === "audio" || !isAudioContent(j, heard)) && // watching never rolls on to something to listen to
+    !!getVideoRecord(j.episode_id);
   const order = getCachedUpNext()?.order ?? [];
   const rank = new Map(order.map((id, i) => [id, i]));
-  return [...pool].sort(
-    (a, b) => (rank.get(a.episode_id) ?? 1e9) - (rank.get(b.episode_id) ?? 1e9),
-  )[0];
+  const byRank = (a: Job, b: Job) => (rank.get(a.episode_id) ?? 1e9) - (rank.get(b.episode_id) ?? 1e9);
+  const pool = jobs.filter(ok).sort(byRank);
+  if (mode === "video") return pool;
+  // listening: what is meant for the ears first, each half in the server's order
+  return [...pool.filter((j) => isAudioContent(j, heard)), ...pool.filter((j) => !isAudioContent(j, heard))];
+}
+
+/** The video to roll on to after `episodeId`, or null when nothing is next. */
+export function nextUp(jobs: Job[], episodeId: string, mode: PlayMode = "video"): Job | null {
+  const cur = jobs.find((j) => j.episode_id === episodeId);
+  // a box set offers its next episode even before it is downloaded (the end
+  // card says to ⬇ it)
+  if (cur?.series) return nextEpisode(jobs, episodeId);
+  return upNextChain(jobs, episodeId, mode)[0] ?? null;
 }

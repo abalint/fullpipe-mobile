@@ -32,13 +32,14 @@
 // once play time passes its activation fraction.
 
 import { markSkippedForCleanup } from "../cleanup";
-import { noteArrival, recordChoice, recordSkip } from "../choice";
-import { nextUp, noteSkipped, refreshUpNext } from "../upnext";
+import { arrivedByRollOn, noteArrival, recordChoice, recordSkip } from "../choice";
+import { nextUp, noteHeard, noteSkipped, refreshUpNext, upNextChain } from "../upnext";
 import { Capacitor } from "@capacitor/core";
 import type { PluginListenerHandle } from "@capacitor/core";
 import { Directory, Encoding, Filesystem } from "@capacitor/filesystem";
 import { api, ApiError } from "../api";
-import { PassiveAudio, VideoSession } from "../audio";
+import { buildPlaylist, PassiveAudio, VideoSession } from "../audio";
+import type { PassiveAudioState } from "../audio";
 import { createGlossPopup } from "../gloss-popup";
 import type { KeywordInfo } from "../gloss-popup";
 import { NO_CONFIRM } from "../lists";
@@ -77,7 +78,8 @@ import {
   queueWatched,
 } from "../store";
 import { onTapSync, scheduleTapSync, syncTapsNow } from "../livesync";
-import { ratingBlock, removeJob, thumbsBlock } from "./queue";
+import { ratingBlock, removeJob, thumbPair, thumbsBlock } from "./queue";
+import type { RatingEl } from "./queue";
 import { flushSoon } from "../sync";
 import { ViewRecorder } from "../viewtime";
 import {
@@ -691,34 +693,27 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
   // the live row
   let job: Job | undefined = getCachedJobs()?.jobs.find((j) => j.episode_id === episodeId);
 
-  // Rating + tags (SURVEY.md) — ratable any time, not only after the credits.
+  // The 👎 / 👍 verdict — ratable any time, not only after the credits.
   // Engaging it guards the server prefill from clobbering a rating in
   // progress.
   let engaged = false;
   const stars = el("div", "player-rating");
+  let rated: RatingEl | undefined; // the mounted widget — the end card's thumbs drive it too
   const mountRating = (j: Job | undefined) => {
     stars.textContent = "";
     const queued = () => (barStatus.textContent = "rating queued — will sync when reachable");
     if (j?.series) {
       // a box-set episode: the series is rated as a whole (2026-09-20) —
-      // 👎 / 👍 for the set, no per-episode survey
+      // 👎 / 👍 for the set, no per-episode verdict
       const row = el("div", "series-thumbs");
       row.appendChild(el("span", "muted", `${j.series_title || j.series} · whole series`));
-      row.appendChild(thumbsBlock(j.series, j.series_rating ?? null, () => (engaged = true), queued));
+      rated = thumbsBlock(j.series, j.series_rating ?? null, () => (engaged = true), queued);
+      row.appendChild(rated);
       stars.appendChild(row);
       return;
     }
-    stars.appendChild(
-      ratingBlock(
-        episodeId,
-        j?.rating ?? null,
-        j?.tags ?? [],
-        () => (engaged = true),
-        queued,
-        j?.axes ?? {},
-        j?.follow ?? null,
-      ),
-    );
+    rated = ratingBlock(episodeId, j?.rating ?? null, () => (engaged = true), queued);
+    stars.appendChild(rated);
   };
   mountRating(job);
   void api
@@ -1017,7 +1012,7 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
   });
 
   // --- up next ------------------------------------------------------------------
-  // When anything ends, offer what follows (upnext.ts — the next episode of
+  // When anything ends, ask for the verdict (👎 / 👍) and offer what follows (upnext.ts — the next episode of
   // a box set, or for a standalone video the next ready one in the server's
   // order) with a countdown when it's already on the phone: back-to-back
   // watching without a trip through the queue. The ⏩ button does the same
@@ -1037,32 +1032,44 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
     const jobs = getCachedJobs()?.jobs ?? [];
     const next = nextUp(jobs, episodeId);
     upnext.textContent = "";
-    if (!next) return;
-    const downloaded = !!getVideoRecord(next.episode_id);
-    upnext.appendChild(el("div", "muted", "up next"));
+    // The verdict, asked once where the eyes already are: 👎 / 👍 for what
+    // just ended (the whole set for a box-set episode). The pair drives the
+    // rating block under the video — one verdict, one outbox write.
+    let left = 8;
+    const series = job?.series ? job.series_title || job.series : "";
+    upnext.appendChild(el("div", "muted", series ? `${series} · whole series` : "how was it?"));
     upnext.appendChild(
-      el("div", "upnext-title", next.series ? `${epLabel(next)} · ${next.title || next.episode_id}` : next.title || next.episode_id),
+      thumbPair(
+        () => rated,
+        () => (left = Math.max(left, 5)), // room for the second tap (👍 → 👍👍) before rolling on
+      ),
     );
     const row = el("div", "btnrow");
-    const go = () => {
+    const downloaded = !!next && !!getVideoRecord(next.episode_id);
+    if (next) {
+      upnext.appendChild(el("div", "muted", "up next"));
+      upnext.appendChild(
+        el("div", "upnext-title", next.series ? `${epLabel(next)} · ${next.title || next.episode_id}` : next.title || next.episode_id),
+      );
+      if (downloaded) {
+        const playNext = el("button", "primary", "▶ play now") as HTMLButtonElement;
+        playNext.addEventListener("click", go);
+        row.appendChild(playNext);
+      } else {
+        upnext.appendChild(el("div", "muted", "not on the phone yet — ⬇ it from the queue"));
+      }
+    }
+    function go() {
       hideUpnext();
       noteArrival("auto"); // rolled on — the next video was not picked from a list
-      location.hash = `#/player/${encodeURIComponent(next.episode_id)}`;
-    };
-    if (downloaded) {
-      const playNext = el("button", "primary", "▶ play now") as HTMLButtonElement;
-      playNext.addEventListener("click", go);
-      row.appendChild(playNext);
-    } else {
-      upnext.appendChild(el("div", "muted", "not on the phone yet — ⬇ it from the queue"));
+      location.hash = `#/player/${encodeURIComponent(next!.episode_id)}`;
     }
-    const stay = el("button", "", "stay here") as HTMLButtonElement;
+    const stay = el("button", "", next ? "stay here" : "close") as HTMLButtonElement;
     stay.addEventListener("click", hideUpnext);
     row.appendChild(stay);
     upnext.appendChild(row);
     upnext.hidden = false;
     if (downloaded && autoplayNext()) {
-      let left = 8;
       const tick = el("div", "muted", `playing in ${left}s`);
       upnext.appendChild(tick);
       countdown = window.setInterval(() => {
@@ -1073,13 +1080,32 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
     }
   });
   video.addEventListener("play", hideUpnext);
-  skipBtn.addEventListener("click", () => {
+  skipBtn.addEventListener("click", async () => {
     const jobs = getCachedJobs()?.jobs ?? [];
     noteSkipped(episodeId); // not offered again this session
     markSkippedForCleanup(episodeId); // …and cleared with tomorrow's sweep
-    const next = nextUp(jobs, episodeId);
+    // watching rolls on to something to watch; listening to anything (upnext.ts)
+    const next = nextUp(jobs, episodeId, audioMode ? "audio" : "video");
     const target = next && getVideoRecord(next.episode_id) ? next : null;
-    recordSkip(episodeId, video.currentTime || 0, Number.isFinite(video.duration) ? video.duration : null, target?.episode_id ?? null);
+    const at = audioMode ? audioPosSec : video.currentTime || 0;
+    recordSkip(episodeId, at, Number.isFinite(video.duration) ? video.duration : null, target?.episode_id ?? null);
+    if (audioMode) {
+      // listening: the service has what follows queued — move it on and the
+      // player follows the track (followAudio); with nothing queued the
+      // audio stops here rather than playing on under the next screen
+      const st = await PassiveAudio.getState().catch(() => null);
+      if (st?.running && st.kind === "watch" && st.index + 1 < (st.count ?? 0)) {
+        followVia = "skip";
+        flushSoon();
+        void PassiveAudio.next();
+        return;
+      }
+      audioExiting = true;
+      await PassiveAudio.stop().catch(() => {});
+      dropAudioListener();
+      setAudioMode(false);
+      audioExiting = false;
+    }
     video.pause();
     recorder.split(); // what was watched reaches the server before moving on
     flushSoon();
@@ -1092,6 +1118,7 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
   });
   // keep today's order fresh for the next roll-on (quiet; offline keeps the last)
   void refreshUpNext();
+  const rolledOn = arrivedByRollOn(); // read before recordChoice consumes the note
   // the first play of this visit is a pick: note what else was on offer
   video.addEventListener("play", () => recordChoice(episodeId), { once: true });
 
@@ -1183,6 +1210,7 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
   let autoAudio = false;
 
   let audioExiting = false; // exitAudio's own stop must not read as "service gone"
+  let followVia: "auto" | "skip" = "auto"; // how the service came to change track
   let audioSavedAt = 0;
 
   /** Keep this side's resume point on the audio position, so the queue's
@@ -1209,6 +1237,17 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
     if (l) void l.then((h) => h.remove());
   };
 
+  /** Audio mode rolled on by itself: the service finished this episode (or
+      was skipped on) and is playing the next one in its playlist. Move the
+      player to that episode — it picks the running session up on open. */
+  const followAudio = (s: PassiveAudioState): boolean => {
+    if (!audioMode || !s.running || s.kind !== "watch") return false;
+    if (!s.episodeId || s.episodeId === episodeId) return false;
+    noteArrival(followVia); // not picked from a list
+    location.hash = `#/player/${encodeURIComponent(s.episodeId)}`;
+    return true;
+  };
+
   const attachAudioListener = () => {
     dropAudioListener();
     audioListener = PassiveAudio.addListener("state", (s) => {
@@ -1223,6 +1262,7 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
         landVideoAt(audioPosSec);
         return;
       }
+      if (followAudio(s)) return;
       if (s.episodeId && s.episodeId !== episodeId) return; // not our track
       playBtn.textContent = s.playing ? "⏸" : "▶";
       if (s.positionMs != null && s.positionMs > 0) {
@@ -1262,9 +1302,16 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
     setAudioMode(true);
     playBtn.textContent = "⏸";
     audioPosSec = video.currentTime;
+    noteHeard(episodeId, true); // followed by ear — not what "watching" rolls on to
     try {
+      // what the service plays after this one, with the webview asleep: the
+      // same roll-on the end card would offer, listening order (upnext.ts).
+      // The playlist plays through once and stops — it never loops.
+      const queued = autoplayNext()
+        ? await buildPlaylist(upNextChain(getCachedJobs()?.jobs ?? [], episodeId, "audio").slice(0, 30)).catch(() => [])
+        : [];
       await PassiveAudio.play({
-        items: [{ src: fileUri, title: title || episodeId, episodeId }],
+        items: [{ src: fileUri, title: title || episodeId, episodeId }, ...queued],
         startIndex: 0,
         speed: SPEEDS[speedIdx],
         // < 0 forces the top of the track — 0 would mean "resume from the
@@ -1314,6 +1361,10 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
     .then((s) => {
       if (!audioMode && s.running && s.episodeId === episodeId) {
         setAudioMode(true);
+        if (s.kind === "watch") {
+          noteHeard(episodeId, true);
+          recordChoice(episodeId); // an audio roll-on never fires the video's first "play"
+        }
         playBtn.textContent = s.playing ? "⏸" : "▶";
         if (s.positionMs != null && s.positionMs > 0) {
           audioPosSec = s.positionMs / 1000;
@@ -1323,7 +1374,17 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
         attachAudioListener();
       }
     })
-    .catch(() => {});
+    .catch(() => {})
+    .then(() => {
+      // rolled on to (autoplay countdown / skip): start by itself — unless
+      // the audio service is already playing it
+      if (!rolledOn || audioMode) return;
+      const start = () => {
+        if (!audioMode && video.paused) void video.play()?.catch(() => {});
+      };
+      if (video.readyState >= 1) start();
+      else video.addEventListener("loadedmetadata", start, { once: true });
+    });
 
   // --- transport ----------------------------------------------------------
   const togglePlay = () => {
@@ -1343,7 +1404,10 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
     }
     togglePlay();
   });
-  video.addEventListener("play", () => (playBtn.textContent = "⏸"));
+  video.addEventListener("play", () => {
+    playBtn.textContent = "⏸";
+    noteHeard(episodeId, false); // on screen again: a video, not something to listen to
+  });
   video.addEventListener("pause", () => {
     playBtn.textContent = "▶";
     savePos();
@@ -1462,7 +1526,16 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
     if (document.hidden) {
       savePos();
       recorder.checkpoint(); // Android may kill the webview while we're away
-    } else if (autoAudio && audioMode) void exitAudio(true); // back on screen: video again
+    } else if (audioMode) {
+      // the service may have rolled on to the next episode while the
+      // webview slept — follow it; else a headphone handoff goes back to video
+      void PassiveAudio.getState()
+        .then(followAudio)
+        .catch(() => false)
+        .then((moved) => {
+          if (!moved && autoAudio && audioMode) void exitAudio(true);
+        });
+    }
     else if (!video.paused) void acquireWake(); // the lock drops when backgrounded
   };
   document.addEventListener("visibilitychange", onVisibility);

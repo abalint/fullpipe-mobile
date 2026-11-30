@@ -1029,7 +1029,7 @@ describe("player → server handoff", () => {
     const video = root.querySelector("video") as HTMLVideoElement;
     Object.defineProperty(video, "duration", { value: duration, configurable: true });
     const sittings = () => posts.filter((p) => p.path === "/viewtime");
-    return { root, video, sittings };
+    return { root, video, sittings, posts };
   }
 
   /** Play from → to in 0.25 s timeupdate ticks. */
@@ -1065,6 +1065,26 @@ describe("player → server handoff", () => {
     await tick();
     expect(sittings().length).toBe(1);
     expect(sittings()[0].body.secs).toBe(10);
+    root.remove();
+  });
+
+  it("asks for the verdict on the end card; its thumbs drive the block under the video", async () => {
+    const { root, video, posts } = mount(600);
+    const card = root.querySelector<HTMLElement>(".upnext")!;
+    expect(card.hidden).toBe(true);
+    video.dispatchEvent(new Event("ended"));
+    expect(card.hidden).toBe(false); // shown even with nothing up next
+    const up = card.querySelector<HTMLButtonElement>(".thumb.up")!;
+    const under = () => root.querySelector<HTMLElement>(".player-rating .thumb.up")!;
+    up.click();
+    expect(up.classList.contains("on")).toBe(true);
+    expect(under().classList.contains("on")).toBe(true);
+    up.click(); // 👍 → 👍👍, one verdict
+    expect(up.textContent).toBe("👍👍");
+    expect(under().textContent).toBe("👍👍");
+    await new Promise((r) => setTimeout(r, 500)); // the widget's debounce
+    const sent = posts.filter((p) => p.path.endsWith("/rating"));
+    expect(sent.map((p) => p.body.rating)).toEqual([5]);
     root.remove();
   });
 });

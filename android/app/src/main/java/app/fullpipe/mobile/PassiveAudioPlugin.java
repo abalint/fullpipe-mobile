@@ -48,6 +48,8 @@ public class PassiveAudioPlugin extends Plugin {
         o.put("running", s != null && s.isRunning());
         o.put("playing", s != null && s.isPlaying());
         o.put("index", s != null ? s.getIndex() : -1);
+        o.put("count", s != null ? s.getCount() : 0);
+        o.put("kind", s != null ? s.getKind() : "listen");
         o.put("speed", s != null ? s.getSpeed() : 1f);
         o.put("positionMs", s != null ? s.getPositionMs() : 0);
         o.put("durationMs", s != null ? s.getDurationMs() : 0);
