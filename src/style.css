@@ -160,6 +160,20 @@ input, .field select {
   font: inherit; font-size: .9rem;
 }
 .swipe-content { position: relative; touch-action: pan-y; }
+.swipe.deleting { opacity: .45; pointer-events: none; transition: opacity .15s; }
+/* select mode (queue): tap rows, then one delete for the lot */
+.pick { position: relative; display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.pick > .job { flex: 1; margin-bottom: 0; }
+.pick-mark { font-size: 1.3rem; width: 1.4rem; text-align: center; }
+.pick.picked > .job { outline: 2px solid #c0392b; }
+.sel-bar {
+  position: fixed; left: 0; right: 0; bottom: 0;
+  display: flex; gap: 8px; justify-content: center;
+  padding: 10px 10px calc(10px + env(safe-area-inset-bottom));
+  background: var(--bg); border-top: 1px solid rgba(127,127,127,.3); z-index: 20;
+}
+.sel-bar[hidden] { display: none; }
+.sel-bar .danger { background: #c0392b; color: #fff; border: none; padding: 8px 16px; }
 .swipe .job { margin-bottom: 0; }
 
 .job { display: flex; align-items: center; gap: 10px; background: var(--card);
@@ -1090,3 +1104,21 @@ textarea.chat-input { flex: 1; min-width: 0; font: inherit; line-height: 1.5; pa
 button.chat-send { flex: none; border-radius: 18px; padding: 8px 14px; }
 /* 📺 broadcast (broadcast.ts): on the Series section header */
 .series-head .series-tv { flex: none; }
+
+/* --- games (game-overlay.ts) ---------------------------------------------------
+   The page lies transparent over the running game. The engine colours the
+   letters; the spans only carry the underlines the subtitles would have. */
+html.game-doc, html.game-doc body { background: transparent; margin: 0; padding: 0; height: 100%; overflow: hidden; }
+.game-layer { position: fixed; inset: 0; pointer-events: none; }
+.game-layer .w { position: absolute; background: none; outline: none; padding: 0; margin: 0; box-sizing: border-box;
+                 border-radius: 0; border-bottom: 2px solid transparent; }
+.game-layer .w::after { content: none; }
+.game-layer .w.hl-target { border-bottom-color: #ffa040; }
+.game-layer .w.kw { border-bottom: 2px dotted #ff7ab8; }
+.game-layer .w.gr { border-bottom: 2px dotted rgba(255, 255, 255, .55); }
+.game-layer .w.tap-k { border-bottom-color: transparent; }
+.game-layer .w.tap-h { border-bottom: 2px solid #c58fff; }
+.game-layer .w.tap-u { border-bottom: 2px solid #ffa040; }
+.gloss-pop.fixed.game-pop { bottom: 16px; max-height: 46vh; }
+.gloss-pop.fixed.game-pop.top { bottom: auto; top: 16px; }
+.game-files { padding: 4px 0 10px; }

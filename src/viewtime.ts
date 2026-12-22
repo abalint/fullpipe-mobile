@@ -378,6 +378,7 @@ export interface DayTime {
   listen: number;
   read: number; // the manga reader — active, kept apart from watching
   write: number; // the Journal tab — output, kept apart from all input
+  game: number; // visual novels — active, tallied on their own
   episodes: EpisodeTime[]; // longest first
 }
 
@@ -388,6 +389,7 @@ export interface WeekTime {
   listen: number;
   read: number;
   write: number;
+  game: number;
   days: DayTime[]; // newest first
 }
 
@@ -398,8 +400,8 @@ export function groupWeeks(segs: ViewSegment[]): WeekTime[] {
   const rows = new Map<string, EpisodeTime>(); // `${day}#${rowKey}` → row
   for (const s of segs) {
     let d = days.get(s.day);
-    if (!d) days.set(s.day, (d = { day: s.day, watch: 0, listen: 0, read: 0, write: 0, episodes: [] }));
-    d[s.kind === "read" || s.kind === "listen" || s.kind === "write" ? s.kind : "watch"] += s.secs;
+    if (!d) days.set(s.day, (d = { day: s.day, watch: 0, listen: 0, read: 0, write: 0, game: 0, episodes: [] }));
+    d[s.kind ?? "watch"] += s.secs;
     const key = `${s.day}#${rowKey(s)}`;
     let e = rows.get(key);
     if (!e) {
@@ -421,11 +423,12 @@ export function groupWeeks(segs: ViewSegment[]): WeekTime[] {
     d.episodes.sort((a, b) => b.secs - a.secs);
     const start = weekStart(d.day);
     let w = weeks.get(start);
-    if (!w) weeks.set(start, (w = { start, end: addDays(start, 6), watch: 0, listen: 0, read: 0, write: 0, days: [] }));
+    if (!w) weeks.set(start, (w = { start, end: addDays(start, 6), watch: 0, listen: 0, read: 0, write: 0, game: 0, days: [] }));
     w.watch += d.watch;
     w.listen += d.listen;
     w.read += d.read;
     w.write += d.write;
+    w.game += d.game;
     w.days.push(d);
   }
   const out = [...weeks.values()];

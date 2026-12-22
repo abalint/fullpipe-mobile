@@ -3,3 +3,10 @@ include ':capacitor-cordova-android-plugins'
 project(':capacitor-cordova-android-plugins').projectDir = new File('./capacitor-cordova-android-plugins/')
 
 apply from: 'capacitor.settings.gradle'
+
+// the visual-novel engine lives outside this repo (no licence to publish it)
+def gameEngine = new File(rootDir, '../../gameEngine')
+if (gameEngine.isDirectory()) {
+    include ':game-engine'
+    project(':game-engine').projectDir = gameEngine
+}

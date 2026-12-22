@@ -69,8 +69,9 @@ import {
 } from "../paint";
 import type { ListSnapshot, PaintLists } from "../paint";
 import { tokenSpan } from "../prep-render";
-import { bindDownloadButton, downloadStatus, startDownload, watchDownloads } from "../downloads";
+import { bindDownloadButton, downloadStatus, startDownload, wasCancelled, watchDownloads } from "../downloads";
 import { getVideoRecord } from "../video";
+import { retiredNewsClips } from "../newsclips";
 import { finishedEpisodes, groupSeries, isDone } from "../series";
 import {
   cacheJobs,
@@ -346,6 +347,8 @@ export function frontView(dateArg?: string): HTMLElement {
       return a;
     }
     const job = jobs.find((j) => j.episode_id === ep);
+    // watched and deleted as the player rolled on (newsclips.ts) — not "準備中"
+    if (!job && retiredNewsClips().has(ep)) return el("span", "muted", "🎬 見た");
     if (job && CLIP_READY.includes(job.state))
       return bindDownloadButton(el("button", "small") as HTMLButtonElement, {
         ep,
@@ -422,6 +425,7 @@ export function frontView(dateArg?: string): HTMLElement {
     if (!current || jobsOffline) return;
     for (const it of current.items) {
       if (!it.video || isDismissed(it) || getVideoRecord(it.video) || downloadStatus(it.video)) continue;
+      if (wasCancelled(it.video)) continue; // stopped by hand: only a tap restarts it
       const job = jobs.find((j) => j.episode_id === it.video);
       if (job?.light && CLIP_READY.includes(job.state)) void startDownload(job.episode_id, job.title);
     }
@@ -716,7 +720,7 @@ export function frontView(dateArg?: string): HTMLElement {
     const ready = jobs.filter(
       (j) =>
         j.kind !== "page" &&
-        j.kind !== "manga" &&
+        j.kind !== "manga" && j.kind !== "game" &&
         !j.light && // news clips play from their article
         !isPassive(j) &&
         ["prepared", "curating", "staged", "reconciled"].includes(j.state) &&
@@ -724,7 +728,7 @@ export function frontView(dateArg?: string): HTMLElement {
     );
     if (!ready.length) return;
     const rerender = () => void loadVideos();
-    const all = groupSeries(jobs.filter((j) => j.kind !== "page" && j.kind !== "manga"));
+    const all = groupSeries(jobs.filter((j) => j.kind !== "page" && j.kind !== "manga" && j.kind !== "game"));
     const pending = new Set(ready.map((j) => j.episode_id));
     const standalone = ready.filter((j) => !j.series);
     // a box set shows whole (its block knows what is watched and what is next)

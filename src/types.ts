@@ -22,7 +22,7 @@ export interface Job {
       a volume from the PC library, tools.manga) live on the Read tab and are
       read, not played; absent (pre-pages server) means episode. Manga rows
       also carry series / series_title / ep_no (the volume number). */
-  kind?: "episode" | "page" | "manga";
+  kind?: "episode" | "page" | "manga" | "game";
   state: JobState;
   passive?: boolean; // shelved into the passive-listening collection
   /** A short news clip paired with a front-page article (server tools.news
@@ -503,7 +503,7 @@ export interface ReadingPoint {
 }
 
 export interface MediaStats {
-  media: { watch: MediumStats; read: MediumStats; listen: MediumStats; write?: MediumStats }; // write absent on older servers
+  media: { watch: MediumStats; read: MediumStats; listen: MediumStats; write?: MediumStats; game?: MediumStats }; // write / game absent on older servers
   elsewhere: { list: OffMediumStats; confirm: OffMediumStats; import: OffMediumStats };
   since_days: number;
   reading?: { days: ReadingPoint[]; volumes: ReadingPoint[]; total: ReadingPoint }; // absent on older servers
@@ -572,7 +572,7 @@ export type SubState = "on" | "kw" | "off" | "audio";
 
 /** Where a word was met when it was looked up or marked: a player state,
     the Listen tab, a 5ch page, the prep doc. */
-export type EncounterMode = SubState | "listen" | "page" | "prep" | "manga";
+export type EncounterMode = SubState | "listen" | "page" | "prep" | "manga" | "game";
 
 /** One item's popup opens in an episode, cumulative: [key, n, {list: n}] for
     a word, with a trailing "phrase" for a phrase-layer headword. Sent whole
@@ -604,7 +604,8 @@ export type FollowState = "block" | "less" | "neutral" | "more";
 /** watch = the player · listen = the background service · read = the manga
     reader · write = the Journal tab (2026-10-11: output time, wall-clock on
     the page while the tab is on screen, no episode, credits nothing). */
-export type ViewKind = "watch" | "listen" | "read" | "write";
+/** … · game = a visual novel in the app's own engine (active, its own tally). */
+export type ViewKind = "watch" | "listen" | "read" | "write" | "game";
 
 /** Where a sitting came from: recorded by the app (absent = app), typed in
     by hand on the Progress tab, or imported from the pre-app spreadsheet
@@ -687,7 +688,8 @@ export type OutboxAction =
   | { id: string; kind: "viewtime_delete"; segment_id: string }
   | { id: string; kind: "journal"; entry: JournalEntry }
   | { id: string; kind: "journal_delete"; entry_id: string }
-  | { id: string; kind: "event"; event: BehaviorEvent };
+  | { id: string; kind: "event"; event: BehaviorEvent }
+  | { id: string; kind: "delete"; episode_id: string };
 
 /** A video was started: `offered` is every ready, unwatched video that was
     on offer at that moment (server behavior_events — what was passed over is
@@ -828,7 +830,7 @@ export interface ChatMessage {
     hands the agent the thing's text and that position. */
 export interface ChatAbout {
   episode_id: string;
-  kind?: "video" | "manga" | "news" | "page";
+  kind?: "video" | "manga" | "news" | "page" | "game";
   title?: string;
   at?: number;
 }

@@ -612,6 +612,29 @@ describe("playerView subtitle overlay", () => {
     root.remove();
   });
 
+  it("the seek bar follows playback again after a press that changes nothing", async () => {
+    const { root, video } = await mount();
+    const scrub = root.querySelector<HTMLInputElement>('input[type="range"]')!;
+    scrub.max = "100";
+    scrub.value = "5";
+    const at = (t: number) => {
+      Object.defineProperty(video, "currentTime", { value: t, configurable: true });
+      video.dispatchEvent(new Event("timeupdate"));
+    };
+    // held: the bar stays under the finger
+    scrub.dispatchEvent(new Event("pointerdown"));
+    at(10);
+    expect(scrub.value).toBe("5");
+    // released on the spot (no `change`), or taken over by a scroll
+    for (const [end, t] of [["pointerup", 20], ["pointercancel", 30]] as const) {
+      scrub.dispatchEvent(new Event("pointerdown"));
+      scrub.dispatchEvent(new Event(end));
+      at(t);
+      expect(scrub.value).toBe(String(t));
+    }
+    root.remove();
+  });
+
   it("clears the overlay in gaps between cues", async () => {
     const { root, video } = await mount();
     video.dispatchEvent(new Event("timeupdate"));
@@ -1031,15 +1054,17 @@ describe("player under-video actions", () => {
     root.remove();
   });
 
-  it("delete runs the queue's delete (confirm → DELETE /jobs) and returns to the queue", async () => {
+  it("delete runs the queue's delete (local first, then POST /jobs/delete) and returns to the queue", async () => {
     const { root, calls, btn } = mount("staged");
     await tick();
     vi.stubGlobal("confirm", vi.fn(() => true));
     btn("🗑 delete").click();
     await tick();
     await tick();
-    expect(calls.some((c) => c.method === "DELETE" && c.path === `/jobs/${EP}`)).toBe(true);
     expect(location.hash).toBe("#/queue");
+    // the server hears through the outbox (flushed straight away when online)
+    await tick();
+    expect(calls.some((c) => c.method === "POST" && c.path === "/jobs/delete")).toBe(true);
     root.remove();
   });
 

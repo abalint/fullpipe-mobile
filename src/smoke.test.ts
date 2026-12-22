@@ -716,24 +716,16 @@ describe("jobRow video actions", () => {
   const labels = (row: HTMLElement) =>
     [...row.querySelectorAll("a,button")].map((n) => n.textContent);
 
-  it("offers a re-download beside play once the video is on the phone", () => {
+  it("keeps the re-download off the row (select mode and the player carry it)", () => {
     localStorage.setItem("fp.video.ep1", JSON.stringify({ path: "videos/ep1.mp4" }));
     const row = jobRow(job({}), () => {});
     expect(labels(row)).toContain("▶ play");
-    // the escape hatch for a record that outlived a usable file
-    expect(labels(row)).toContain("↻");
+    expect(labels(row)).not.toContain("↻");
   });
 
   it("offers only a download when the phone has no copy", () => {
     const row = jobRow(job({}), () => {});
     expect(labels(row)).toContain("⬇ video");
-    expect(labels(row)).not.toContain("↻");
-  });
-
-  it("hides the re-download when offline", () => {
-    localStorage.setItem("fp.video.ep1", JSON.stringify({ path: "videos/ep1.mp4" }));
-    const row = jobRow(job({}), () => {}, undefined, true);
-    expect(labels(row)).toContain("▶ play");
     expect(labels(row)).not.toContain("↻");
   });
 });

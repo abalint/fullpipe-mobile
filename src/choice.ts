@@ -51,7 +51,7 @@ export function offeredNow(jobs: Job[], finished: ReadonlySet<string>): ChoiceEv
     .filter(
       (j) =>
         j.kind !== "page" &&
-        j.kind !== "manga" &&
+        j.kind !== "manga" && j.kind !== "game" &&
         !j.light &&
         !j.passive &&
         READY.includes(j.state) &&
@@ -93,7 +93,7 @@ export function recordChoice(episodeId: string, now: Date = new Date()): boolean
   sessionStorage.removeItem(VIA_KEY);
   const jobs = getCachedJobs()?.jobs ?? [];
   const job = jobs.find((j) => j.episode_id === episodeId);
-  if (!job || job.light || job.kind === "page" || job.kind === "manga") return false;
+  if (!job || job.light || job.kind === "page" || job.kind === "manga" || job.kind === "game") return false;
   const day = now.toISOString().slice(0, 10);
   let sent: Record<string, string> = {};
   try {

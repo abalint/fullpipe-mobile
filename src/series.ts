@@ -8,6 +8,7 @@
 // plus, since 2026-09-20, the phone's own view log, so the lists don't sit an
 // episode behind what was just played.
 
+import { shareSeen } from "./games";
 import type { Job, SeriesRating, ViewSegment } from "./types";
 
 export interface SeriesGroup {
@@ -53,6 +54,11 @@ export function finishedEpisodes(jobs: Job[], log: ViewSegment[]): ReadonlySet<s
   const plays = new Map<string, number>(); // episode → plays (fraction of its length)
   for (const s of log) {
     if (s.kind === "listen") continue;
+    if (s.kind === "game") {
+      // a page clock: what counts is the share of the script shown, not seconds
+      if (!plays.has(s.episode_id)) plays.set(s.episode_id, shareSeen(s.episode_id, log));
+      continue;
+    }
     if (s.source && s.source !== "app") continue;
     const dur = s.duration || durations.get(s.episode_id) || 0;
     const frac = dur > 0 ? s.secs / dur : s.secs >= UNKNOWN_DURATION_SECS ? 1 : 0;

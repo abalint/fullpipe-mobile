@@ -142,7 +142,7 @@ describe("offline clips", () => {
     noteClipShown(A.id);
     const sync = serve(B, C);
     await downloadClips();
-    expect(sync).toHaveBeenCalledWith([B.id, C.id], 100);
+    expect(sync).toHaveBeenCalledWith([B.id, C.id], 1000);
     expect(files.has(clipFilePath(A))).toBe(false); // shown, not named again: off the phone
     setClipBudget(50);
     await downloadClips();

@@ -40,7 +40,7 @@ export const CLIP_BUDGETS = [0, 50, 100, 200, 500, 1000];
 export function getClipBudget(): number {
   const raw = localStorage.getItem(BUDGET_KEY);
   const n = Number(raw);
-  return raw !== null && CLIP_BUDGETS.includes(n) ? n : 100;
+  return raw !== null && CLIP_BUDGETS.includes(n) ? n : 1000;
 }
 
 export function setClipBudget(n: number): void {

@@ -140,9 +140,10 @@ function renderStats(bannerBox: HTMLElement, root: HTMLElement, s: Stats): void 
   }
 }
 
-const MEDIA: { key: "watch" | "read" | "listen" | "write"; label: string }[] = [
+const MEDIA: { key: "watch" | "read" | "listen" | "write" | "game"; label: string }[] = [
   { key: "watch", label: "▶ watching" },
   { key: "read", label: "📖 reading" },
+  { key: "game", label: "🎮 playing" }, // visual novels (2026-12-21) — absent on older servers
   { key: "listen", label: "🎧 listening" },
   { key: "write", label: "✍ writing" }, // output (2026-10-11) — absent on older servers
 ];
@@ -152,7 +153,7 @@ const MEDIA: { key: "watch" | "read" | "listen" | "write"; label: string }[] = [
     yet still sees a reading column — the split is the point). */
 function renderMedia(root: HTMLElement, s: Stats): void {
   const m = s.media!;
-  const cols = MEDIA.filter((c) => m.media[c.key]);
+  const cols = MEDIA.filter((c) => m.media[c.key] && (c.key !== "game" || m.media.game!.hours > 0));
   const col = (k: (typeof MEDIA)[number]["key"]) => m.media[k]!;
   root.appendChild(el("h2", "", "By medium"));
   root.appendChild(el(

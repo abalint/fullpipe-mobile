@@ -3,6 +3,8 @@
 //   - a box-set episode → the next episode of the set (series.ts order) —
 //     or, while broadcasting (broadcast.ts, the 📺 button), the next show's
 //     next episode;
+//   - a news clip (a `light` job) → the next news clip on the phone, and
+//     nothing else (newsclips.ts — the one left behind is deleted);
 //   - anything else → the next ready, unwatched video that is on the phone,
 //     in the order the server's engagement model would try them (GET /upnext
 //     — a randomised ranking, reshuffled daily), skipping what was skipped
@@ -20,6 +22,7 @@ import { broadcastChain, broadcastOn } from "./broadcast";
 import { finishedEpisodes, isDone, nextEpisode } from "./series";
 import { getViewLog } from "./store";
 import { getVideoRecord } from "./video";
+import { isNewsClip, newsClipChain } from "./newsclips";
 import type { Job, UpNext } from "./types";
 
 const KEY = "fp.upnext";
@@ -113,6 +116,8 @@ function onAir(jobs: Job[], episodeId: string, limit = 30): Job[] {
     set stops at the first episode that is not downloaded. */
 export function upNextChain(jobs: Job[], episodeId: string, mode: PlayMode = "video"): Job[] {
   const cur = jobs.find((j) => j.episode_id === episodeId);
+  // a news clip rolls on to the next news clip, and only to one (newsclips.ts)
+  if (isNewsClip(cur)) return newsClipChain(jobs, episodeId, skippedThisSession());
   if (cur?.series) {
     // broadcasting (broadcast.ts): the shows on the phone take turns
     const aired = onAir(jobs, episodeId);
@@ -128,7 +133,7 @@ export function upNextChain(jobs: Job[], episodeId: string, mode: PlayMode = "vi
   const ok = (j: Job) =>
     j.episode_id !== episodeId &&
     j.kind !== "page" &&
-    j.kind !== "manga" &&
+    j.kind !== "manga" && j.kind !== "game" &&
     !j.series &&
     !j.light &&
     !j.passive &&

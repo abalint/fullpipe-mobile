@@ -38,6 +38,8 @@ dependencies {
     // MediaSessionCompat + MediaStyle notification for the passive-audio service
     implementation "androidx.media:media:1.7.0"
     implementation project(':capacitor-android')
+    // the visual-novel engine: a local, unpublished module (../gameEngine) — optional
+    if (findProject(':game-engine')) implementation project(':game-engine')
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"

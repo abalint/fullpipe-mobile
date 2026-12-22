@@ -23,6 +23,7 @@ export function kindOf(episodeId: string): NonNullable<ChatAbout["kind"]> {
   if (episodeId.startsWith("manga_")) return "manga";
   if (episodeId.startsWith("news_")) return "news";
   if (episodeId.startsWith("page_")) return "page";
+  if (episodeId.startsWith("game_")) return "game";
   return "video";
 }
 
@@ -57,6 +58,7 @@ export function aboutHref(about: ChatAbout): string {
   const ep = encodeURIComponent(about.episode_id);
   const kind = about.kind ?? kindOf(about.episode_id);
   if (kind === "manga") return `#/manga/${ep}`;
+  if (kind === "game") return "#/games";
   if (kind === "news" || kind === "page") {
     const day = /^news_(\d{4})(\d{2})(\d{2})_/.exec(about.episode_id);
     return day ? `#/front/${day[1]}-${day[2]}-${day[3]}` : "#/front";

@@ -31,7 +31,7 @@ import type {
   ChatConversation,
   ChatSummary,
 } from "./types";
-import { getSettings } from "./store";
+import { getSettings, withoutDeleted } from "./store";
 import type { AmbienceCatalog } from "./ambience";
 
 export class ApiError extends Error {
@@ -100,7 +100,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const api = {
   health: () => request<{ ok: boolean }>("/health"),
-  listJobs: () => request<Job[]>("/jobs"),
+  // rows deleted on the phone stay hidden until the server has let go of them
+  listJobs: () => request<Job[]>("/jobs").then((jobs) => withoutDeleted(jobs, true)),
   getJob: (id: string) => request<Job>(`/jobs/${encodeURIComponent(id)}`),
   enqueue: (source: string) =>
     request<Job>("/jobs", { method: "POST", body: JSON.stringify({ source }) }),
@@ -133,6 +134,10 @@ export const api = {
   deleteJob: (id: string) =>
     request<{ deleted: string; files_removed: number }>(
       `/jobs/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  // several rows in one call (the queue's select mode); a 404 row is "ok"
+  deleteJobs: (ids: string[]) =>
+    request<{ results: { id: string; ok: boolean; status: number; detail?: string }[] }>(
+      "/jobs/delete", { method: "POST", body: JSON.stringify({ ids }) }),
   getPrep: (id: string) => request<PrepDoc>(`/prep/${encodeURIComponent(id)}`),
   postTaps: (batch: TapBatch) =>
     request<{ applied: number; cards_selected?: number | null; duplicate: boolean }>(
@@ -252,6 +257,7 @@ export const api = {
     }),
   // manga volume structure (pages + bubbles as sentence-idx runs; tokens ride
   // in /transcript) and the page scans (media auth — ?t= for downloadFile)
+  gameUrl: (id: string) => `${base()}/game/${encodeURIComponent(id)}`,
   mangaUrl: (id: string) => `${base()}/manga/${encodeURIComponent(id)}`,
   getManga: (id: string) => request<MangaDoc>(`/manga/${encodeURIComponent(id)}`),
   mangaPageUrl: (id: string, file: string) =>

@@ -43,6 +43,7 @@ const K = {
   markctx: (ep: string) => `fp.markctx.${ep}`,
   submitted: (ep: string) => `fp.submitted.${ep}`,
   outbox: "fp.outbox",
+  deleted: "fp.deleted",
   prep: (ep: string) => `fp.prep.${ep}`,
   prepIndex: "fp.prepIndex",
   jobs: "fp.jobsCache",
@@ -404,6 +405,72 @@ export function removeEpisodeActions(episodeId: string): void {
   );
 }
 
+// ---- deletes: local first, the server hears later --------------------------------
+
+/** Delete an episode on the phone's side at once and queue the server's half.
+    The row disappears from every list straight away (a tombstone hides it
+    from server answers and the cached snapshot until the server has let go
+    of it); the outbox carries the DELETE whenever the server is reachable.
+    Pending taps / watched / shelf moves for the episode are dropped — a
+    deleted episode must not flush them — but a pending rating stays and goes
+    first (rate-then-discard keeps the rating server-side). `keepMarks`
+    keeps the pending taps too, ahead of the DELETE in the FIFO — a video
+    deleted because it was watched (a news clip rolling on, newsclips.ts)
+    still counts every ✓ / ★ made in it. */
+export function queueDelete(episodeId: string, opts: { keepMarks?: boolean } = {}): void {
+  write(
+    K.outbox,
+    getOutbox().filter(
+      (a) =>
+        !(
+          (!opts.keepMarks && a.kind === "taps" && a.batch.episode_id === episodeId) ||
+          ((a.kind === "watched" || a.kind === "passive" || a.kind === "delete") &&
+            a.episode_id === episodeId)
+        ),
+    ),
+  );
+  pushAction({ id: newId(), kind: "delete", episode_id: episodeId });
+  const t = deletedEpisodes();
+  t[episodeId] = new Date().toISOString();
+  write(K.deleted, t);
+}
+
+/** Tombstones: episode id → when it was deleted on the phone. */
+export function deletedEpisodes(): Record<string, string> {
+  return read<Record<string, string>>(K.deleted, {});
+}
+
+/** Bring a row back (the server refused the delete for good). */
+export function undoTombstone(episodeId: string): void {
+  const t = deletedEpisodes();
+  if (!(episodeId in t)) return;
+  delete t[episodeId];
+  write(K.deleted, t);
+}
+
+/** Drop deleted rows from a job list. Given a fresh server answer
+    (`fromServer`), tombstones whose row the server no longer has — and whose
+    DELETE is no longer pending — are done and forgotten. */
+export function withoutDeleted(jobs: Job[], fromServer = false): Job[] {
+  const t = deletedEpisodes();
+  const ids = Object.keys(t);
+  if (!ids.length) return jobs;
+  if (fromServer) {
+    const present = new Set(jobs.map((j) => j.episode_id));
+    const pending = new Set(
+      getOutbox().filter((a) => a.kind === "delete").map((a) => (a as { episode_id: string }).episode_id),
+    );
+    let changed = false;
+    for (const id of ids)
+      if (!present.has(id) && !pending.has(id)) {
+        delete t[id];
+        changed = true;
+      }
+    if (changed) write(K.deleted, t);
+  }
+  return jobs.filter((j) => !(j.episode_id in t));
+}
+
 // ---- pending-action reads (what the UI overlays while unsynced) ----------------
 
 export function pendingWatched(episodeId: string): { cards: boolean } | null {
@@ -474,7 +541,8 @@ export function cacheJobs(jobs: Job[]): void {
 }
 
 export function getCachedJobs(): { at: string; jobs: Job[] } | null {
-  return read<{ at: string; jobs: Job[] } | null>(K.jobs, null);
+  const snap = read<{ at: string; jobs: Job[] } | null>(K.jobs, null);
+  return snap && { ...snap, jobs: withoutDeleted(snap.jobs) };
 }
 
 // ---- stats snapshot (offline Progress screen) -----------------------------------

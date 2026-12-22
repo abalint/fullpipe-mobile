@@ -60,6 +60,7 @@ interface VideoDownloadPlugin {
     results: NativeResult[];
   }>;
   ack(opts: { episodeIds: string[] }): Promise<void>;
+  cancel(opts: { episodeId?: string }): Promise<{ cancelled: boolean }>;
   addListener(
     eventName: "progress",
     fn: (p: { episodeId: string; bytes: number; total: number; phase: DownloadPhase }) => void,
@@ -73,6 +74,12 @@ const native = () => Capacitor.isNativePlatform();
 const active = new Map<string, DownloadStatus>();
 const errors = new Map<string, string>();
 const listeners = new Set<(c: DownloadChange) => void>();
+/** Episodes the user stopped this session: the automatic pulls (news clips)
+    leave them alone until a tap starts them again. */
+const cancelled = new Set<string>();
+
+/** The native result error of a download the user stopped. */
+export const CANCELLED = "cancelled";
 
 function emit(c: DownloadChange): void {
   for (const fn of [...listeners]) {
@@ -119,6 +126,14 @@ function setStatus(ep: string, s: DownloadStatus): void {
 }
 
 async function settle(ep: string, ok: boolean, error?: string, files?: Record<string, boolean>): Promise<void> {
+  if (!ok && error === CANCELLED) {
+    // not a failure: the button goes back to its resting label, no "retry"
+    const was = active.delete(ep);
+    errors.delete(ep);
+    cancelled.add(ep);
+    if (was) emit({ ep, status: null });
+    return;
+  }
   active.delete(ep);
   if (ok) {
     const { sPath, tPath, dPath } = videoPaths(ep);
@@ -149,6 +164,7 @@ let chain: Promise<void> = Promise.resolve();
 export async function startDownload(ep: string, title?: string): Promise<void> {
   if (active.has(ep)) return;
   errors.delete(ep);
+  cancelled.delete(ep);
   setStatus(ep, { phase: "queued", bytes: 0, total: null });
   if (native()) {
     const { token } = getSettings();
@@ -185,6 +201,32 @@ export async function startDownload(ep: string, title?: string): Promise<void> {
       await settle(ep, false, (e as Error).message);
     }
   });
+}
+
+/** Whether the user stopped this episode's download this session — the
+    automatic pulls skip it; an explicit tap (startDownload) clears it. */
+export function wasCancelled(ep: string): boolean {
+  return cancelled.has(ep);
+}
+
+/** Whether a live download can be stopped from the app (the native queue;
+    the web fallback's in-webview fetch can't be aborted). */
+export function canCancelDownloads(): boolean {
+  return native();
+}
+
+/** Stop one episode's download, or every one when `ep` is omitted. The
+    button(s) go back to rest at once; the native queue drops the job (or
+    stops the transfer within a read) and deletes the partial file. */
+export async function cancelDownload(ep?: string): Promise<void> {
+  if (!native()) return;
+  const eps = ep ? (active.has(ep) ? [ep] : []) : [...active.keys()];
+  try {
+    await Native.cancel(ep ? { episodeId: ep } : {});
+  } catch {
+    /* the service may already be gone — settling locally is still right */
+  }
+  for (const e of eps) await settle(e, false, CANCELLED);
 }
 
 /** Catch up with the native queue: what's in flight right now, and results
@@ -257,18 +299,31 @@ export function bindDownloadButton(btn: HTMLButtonElement, o: DownloadButtonOpts
   btn.dataset.dlPrefix = prefix;
   const paint = () => {
     const s = downloadStatus(o.ep);
-    btn.disabled = !!s;
     const err = downloadError(o.ep);
-    btn.textContent = s ? downloadLabel(s, prefix) : err ? `${prefix} retry` : o.idle;
-    if (err && !s) btn.title = `download failed: ${err}`;
+    if (s) paintLive(btn, s, prefix);
+    else {
+      btn.disabled = false;
+      btn.textContent = err ? `${prefix} retry` : o.idle;
+      btn.title = err ? `download failed: ${err}` : "";
+    }
   };
   paint();
   btn.addEventListener("click", (e) => {
     e.stopPropagation();
-    void startDownload(o.ep, o.title);
+    if (downloadStatus(o.ep)) void cancelDownload(o.ep).then(paint);
+    else void startDownload(o.ep, o.title);
     paint();
   });
   return btn;
+}
+
+/** A live download's button: its progress, and — where the download can be
+    stopped — "✕" and a tap that cancels it. */
+function paintLive(btn: HTMLButtonElement, s: DownloadStatus, prefix: string): void {
+  const stoppable = canCancelDownloads();
+  btn.disabled = !stoppable;
+  btn.textContent = downloadLabel(s, prefix) + (stoppable ? " ✕" : "");
+  btn.title = stoppable ? "downloading — tap to cancel" : "";
 }
 
 /** One subscription per view: repaints every data-dl button under `root`
@@ -280,10 +335,7 @@ export function watchDownloads(root: HTMLElement, onChange?: (c: DownloadChange)
     if (!root.isConnected) return off();
     root.querySelectorAll<HTMLButtonElement>("button[data-dl]").forEach((b) => {
       if (b.dataset.dl !== c.ep) return;
-      if (c.status) {
-        b.disabled = true;
-        b.textContent = downloadLabel(c.status, b.dataset.dlPrefix || "⬇");
-      }
+      if (c.status) paintLive(b, c.status, b.dataset.dlPrefix || "⬇");
     });
     onChange?.(c);
   });

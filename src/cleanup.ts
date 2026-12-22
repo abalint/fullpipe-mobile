@@ -71,7 +71,7 @@ export function sweepable(jobs: Job[], log: ViewSegment[], now: Date = new Date(
     if (Number.isFinite(end) && end > (lastPlayed.get(seg.episode_id) ?? 0)) lastPlayed.set(seg.episode_id, end);
   }
   return jobs.filter((j) => {
-    if (j.kind === "page" || j.kind === "manga" || j.passive) return false;
+    if (j.kind === "page" || j.kind === "manga" || j.kind === "game" || j.passive) return false;
     if (BUSY.includes(j.state)) return false;
     const ep = j.episode_id;
     const skip = skipped[ep];

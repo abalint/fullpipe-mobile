@@ -139,6 +139,16 @@ public class VideoDownloadPlugin extends Plugin {
         call.resolve(o);
     }
 
+    /** Stop one episode's download (queued or in flight), or all of them
+        when episodeId is absent. Each one settles with error "cancelled". */
+    @PluginMethod
+    public void cancel(PluginCall call) {
+        boolean hit = VideoDownloadService.cancel(getContext(), call.getString("episodeId"));
+        JSObject o = new JSObject();
+        o.put("cancelled", hit);
+        call.resolve(o);
+    }
+
     @PluginMethod
     public void ack(PluginCall call) {
         JSArray ids = call.getArray("episodeIds");

@@ -385,7 +385,7 @@ describe("renderViewtime", () => {
     expect(dayLabel("2026-09-02", today)).toMatch(/^Today · /);
     expect(dayLabel("2026-09-01", today)).toMatch(/^Yesterday · /);
     expect(dayLabel("2026-08-30", today)).not.toMatch(/Today|Yesterday/);
-    const w = { start: "2026-08-30", end: "2026-09-05", watch: 0, listen: 0, read: 0, write: 0, days: [] };
+    const w = { start: "2026-08-30", end: "2026-09-05", watch: 0, listen: 0, read: 0, write: 0, game: 0, days: [] };
     expect(weekLabel(w, today)).toMatch(/Aug 30 – Sep 5/);
     expect(weekLabel({ ...w, start: "2025-12-28", end: "2026-01-03" }, today)).toMatch(/2025/);
   });

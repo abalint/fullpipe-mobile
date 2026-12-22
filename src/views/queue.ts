@@ -26,9 +26,10 @@ import {
   queueEnqueue,
   queueRating,
   queueSeriesRating,
-  removeEpisodeActions,
+  queueDelete,
+  withoutDeleted,
 } from "../store";
-import { flushOutbox } from "../sync";
+import { flushOutbox, flushSoon } from "../sync";
 import { broadcastStart, setBroadcast } from "../broadcast";
 import { currentSeason, epLabel, finishedEpisodes, groupSeries, isDone, isSeries, nextThumb, nextToWatch, seasonsOf } from "../series";
 import type { SeriesGroup } from "../series";
@@ -76,7 +77,7 @@ export function isPassive(job: Job): boolean {
     though the snapshot is stale. */
 export function backlogSeconds(jobs: Job[], finished?: ReadonlySet<string>): number {
   return jobs
-    .filter((j) => j.kind !== "page" && j.kind !== "manga" && !isPassive(j) && !pendingWatched(j.episode_id))
+    .filter((j) => j.kind !== "page" && j.kind !== "manga" && j.kind !== "game" && !isPassive(j) && !pendingWatched(j.episode_id))
     .filter((j) => STAGED_UNWATCHED.includes(j.state) && !finished?.has(j.episode_id))
     .reduce((sum, j) => sum + (j.duration ?? 0), 0);
 }
@@ -92,7 +93,7 @@ export function pendingVideoDownloads(jobs: Job[]): Job[] {
   return jobs.filter(
     (j) =>
       j.kind !== "page" &&
-      j.kind !== "manga" &&
+      j.kind !== "manga" && j.kind !== "game" &&
       !isSeries(j) &&
       HAS_VIDEO.includes(j.state) &&
       !getVideoRecord(j.episode_id),
@@ -144,10 +145,26 @@ function el(tag: string, cls?: string, text?: string): HTMLElement {
 /** Standard swipe-to-delete: drag the row left to reveal a delete button
     underneath on the right; release past half-open snaps it open. Vertical
     movement wins early so list scrolling is never hijacked. */
-export function swipeable(content: HTMLElement, onDelete: () => void): HTMLElement {
+export function swipeable(content: HTMLElement, onDelete: () => unknown): HTMLElement {
   const wrap = el("div", "swipe");
   const del = el("button", "swipe-del", "delete") as HTMLButtonElement;
-  del.addEventListener("click", onDelete);
+  // The tap shows at once (the row dims, the button says so) and a second
+  // tap while the first is still in flight does nothing — before, a slow
+  // server meant no feedback at all, so the button got pressed again and
+  // again and each press fired another DELETE.
+  del.addEventListener("click", async () => {
+    if (wrap.classList.contains("deleting")) return;
+    wrap.classList.add("deleting");
+    del.textContent = "deleting…";
+    try {
+      await onDelete();
+    } finally {
+      if (wrap.isConnected) {
+        wrap.classList.remove("deleting");
+        del.textContent = "delete";
+      }
+    }
+  });
   content.classList.add("swipe-content");
   wrap.append(del, content);
 
@@ -528,14 +545,13 @@ export function jobRow(
       const play = el("a", "small btn", pos != null && pos > 0 ? "▶ resume" : "▶ play") as HTMLAnchorElement;
       play.href = `#/player/${encodeURIComponent(ep)}`;
       actions.appendChild(play);
-      // A record can outlive a usable file: the PC re-staged the episode, or
-      // the download is there but won't play. Without this the row is stuck on
-      // ▶ play forever — the only other way out is swipe-delete, which also
-      // purges the server's artifacts. Re-pull in place instead.
-      if (!offline) {
-        const again = el("button", "small", "↻") as HTMLButtonElement;
-        again.title = "re-download video";
-        actions.appendChild(bindDownloadButton(again, { ep, title: job.title, idle: "↻" }));
+      // No re-download here: beside ▶ play it got tapped by accident. It
+      // lives in select mode (↻ re-download N) and in the player when
+      // playback fails. A re-download in flight still shows, so it can be
+      // watched and stopped.
+      if (downloadStatus(ep)) {
+        const again = el("button", "small") as HTMLButtonElement;
+        actions.appendChild(bindDownloadButton(again, { ep, title: job.title, idle: "↻", prefix: "↻" }));
       }
     } else if (!offline || downloadStatus(ep)) {
       // the button paints its own episode's live status (downloads.ts), so a
@@ -549,50 +565,63 @@ export function jobRow(
   return row;
 }
 
-export async function removeJob(job: Job, reload: () => void, offline = false): Promise<void> {
-  // Series episodes: phone-local only. Nothing on the server is touched
-  // (DELETE is refused for them anyway) — taps, cached prep and outbox
-  // actions stay too; just the big file goes. Works offline for that reason.
-  if (isSeries(job)) {
-    if (!getVideoRecord(job.episode_id)) {
-      alert("Nothing downloaded for this episode — series rows are removed on the PC (tools.series remove).");
-      return;
-    }
-    // swipe + the tap on the revealed button is the confirmation (2026-11-29:
-    // a dialog on top of that was friction); ⬇ brings a series episode back
-    await deleteVideo(job.episode_id).catch(() => {});
-    reload();
-    return;
-  }
-  if (offline) {
-    alert("Offline — deleting removes server artifacts, so it needs the server reachable.");
-    return;
-  }
-  if (job.state === "pushing") {
-    alert("Cards are being pushed to Anki for this episode — wait for it to finish, then delete.");
-    return;
-  }
-  if (STAGE1.includes(job.state)) {
-    alert(`Still ${job.state} — let Stage 1 finish or fail first, then delete.`);
-    return;
-  }
-  try {
-    await api.deleteJob(job.episode_id);
-  } catch (e) {
-    // 404 = the server already dropped this row (an earlier delete whose
-    // answer never made it back here) — the job is done; finish the local side.
-    if (!(e instanceof ApiError && e.status === 404)) {
-      alert(`delete failed: ${(e as Error).message}`);
-      return;
-    }
-  }
-  const ep = job.episode_id;
-  await deleteVideo(ep).catch(() => {}); // may never have been downloaded
-  deleteCachedPrep(ep);
+/** The phone-side half of a delete: the video file, cached prep, taps. */
+async function forgetLocally(ep: string): Promise<void> {
   cancelTapSync(ep); // a debounce still running must not re-freeze the taps
   clearTaps(ep);
   clearSubmitted(ep);
-  removeEpisodeActions(ep);
+  deleteCachedPrep(ep);
+  await deleteVideo(ep).catch(() => {}); // may never have been downloaded
+}
+
+/** Why a row can't be deleted right now, or null. Series rows aren't
+    refused — their delete is phone-local (the video only). */
+function deleteRefusal(job: Job): string | null {
+  if (job.state === "pushing")
+    return "Cards are being pushed to Anki for this episode — wait for it to finish, then delete.";
+  if (STAGE1.includes(job.state)) return `Still ${job.state} — let Stage 1 finish or fail first, then delete.`;
+  return null;
+}
+
+/** Delete rows on the phone NOW; the server's copy goes through the outbox
+    (one batched call when reachable, whenever that is — offline included).
+    Nothing here waits on the server. Series rows: the video only, phone-local.
+    Returns the ids that went and the refusals as readable lines. */
+export async function removeJobs(sel: Job[]): Promise<{ gone: string[]; failed: string[] }> {
+  const gone: string[] = [];
+  const failed: string[] = [];
+  for (const j of sel) {
+    const ep = j.episode_id;
+    if (isSeries(j)) {
+      await deleteVideo(ep).catch(() => {});
+      gone.push(ep);
+      continue;
+    }
+    const why = deleteRefusal(j);
+    if (why) {
+      failed.push(`${j.title ?? ep}: ${why}`);
+      continue;
+    }
+    queueDelete(ep); // tombstone + outbox first, so the row is gone even if the file delete is slow
+    gone.push(ep);
+  }
+  flushSoon();
+  for (const ep of gone) if (!sel.find((j) => j.episode_id === ep && isSeries(j))) void forgetLocally(ep);
+  return { gone, failed };
+}
+
+export async function removeJob(job: Job, reload: () => void, _offline = false): Promise<void> {
+  // Series episodes: phone-local only (DELETE is refused for them anyway) —
+  // taps, cached prep and outbox actions stay; just the big file goes.
+  if (isSeries(job) && !getVideoRecord(job.episode_id)) {
+    alert("Nothing downloaded for this episode — series rows are removed on the PC (tools.series remove).");
+    return;
+  }
+  const { failed } = await removeJobs([job]);
+  if (failed.length) {
+    alert(failed[0].replace(/^[^:]*: /, ""));
+    return;
+  }
   reload();
 }
 
@@ -788,7 +817,7 @@ export function seriesBlock(
     for (const j of eps)
       into.appendChild(
         swipeable(jobRow(j, rerender, onRatingTouch, offline, finished), () =>
-          void removeJob(j, rerender, offline),
+          removeJob(j, rerender, offline),
         ),
       );
   };
@@ -867,6 +896,9 @@ export function queueView(): HTMLElement {
   let offline = false;
   let pollTimer: number | undefined;
   let lastRatingTouch = 0;
+  // select mode: tap rows to mark them, then one "delete N" for the lot
+  let selecting = false;
+  const selected = new Set<string>();
 
   // sort select (main toolbar) + status/genre/on-phone filter row; choices
   // persist under fp.queue.*
@@ -894,7 +926,7 @@ export function queueView(): HTMLElement {
     }
     // passive-shelved episodes live on the Listen tab, page jobs on Pages
     const mine = jobs.filter(
-      (j) => j.kind !== "page" && j.kind !== "manga" && !isPassive(j) && !j.light,
+      (j) => j.kind !== "page" && j.kind !== "manga" && j.kind !== "game" && !isPassive(j) && !j.light,
     );
     const { sort, filter } = controls.current();
     const shown = sortJobs(filterJobs(mine, filter, undefined, undefined, finished), sort);
@@ -902,13 +934,20 @@ export function queueView(): HTMLElement {
     if (!offline && mine.length && !shown.length) status.textContent = "nothing matches the filters";
     const grouped = groupSeries(shown);
     const section = seriesSection(grouped.series, rerender, onRatingTouch, offline, finished);
-    if (section) list.appendChild(section);
-    for (const j of grouped.standalone)
-      list.appendChild(
-        swipeable(jobRow(j, rerender, onRatingTouch, offline, finished), () =>
-          void removeJob(j, rerender, offline),
-        ),
-      );
+    if (section && !selecting) list.appendChild(section);
+    // a delete repaints from local state at once; the server catches up
+    const afterDelete = () => {
+      jobs = withoutDeleted(jobs);
+      render();
+      void load(true);
+    };
+    const row = (j: Job) =>
+      selecting
+        ? pickable(jobRow(j, rerender, onRatingTouch, offline, finished), j.episode_id)
+        : swipeable(jobRow(j, rerender, onRatingTouch, offline, finished), () =>
+            removeJob(j, afterDelete, offline),
+          );
+    for (const j of grouped.standalone) list.appendChild(row(j));
     // news clips (the front page's related videos): watched from their
     // article, listed here folded away so they can still be managed/deleted
     const clips = jobs.filter((j) => j.light && !isPassive(j));
@@ -921,15 +960,93 @@ export function queueView(): HTMLElement {
         `${clips.length} · ${onPhone} on phone`,
         true,
       );
-      for (const j of clips)
-        sec.body.appendChild(
-          swipeable(jobRow(j, rerender, onRatingTouch, offline, finished), () =>
-            void removeJob(j, rerender, offline),
-          ),
-        );
+      for (const j of clips) sec.body.appendChild(row(j));
       list.appendChild(sec.block);
     }
+    paintSelBar();
   }
+
+  /** A row in select mode: any tap on it toggles it (nothing inside fires). */
+  function pickable(content: HTMLElement, ep: string): HTMLElement {
+    const wrap = el("div", "pick");
+    if (selected.has(ep)) wrap.classList.add("picked");
+    const mark = el("span", "pick-mark", selected.has(ep) ? "☑" : "☐");
+    wrap.append(mark, content);
+    wrap.addEventListener(
+      "click",
+      (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (selected.has(ep)) selected.delete(ep);
+        else selected.add(ep);
+        const on = selected.has(ep);
+        wrap.classList.toggle("picked", on);
+        mark.textContent = on ? "☑" : "☐";
+        paintSelBar();
+      },
+      true,
+    );
+    return wrap;
+  }
+
+  // the select-mode bar, pinned to the bottom of the screen
+  const selBar = el("div", "sel-bar");
+  const selDel = el("button", "danger") as HTMLButtonElement;
+  const selAll = el("button", "small", "all") as HTMLButtonElement;
+  const selCancel = el("button", "small", "cancel") as HTMLButtonElement;
+  // re-pull the picked videos in place — for a copy that won't play, or an
+  // episode the PC re-staged. Here, not on the row, so it takes two taps.
+  const selAgain = el("button", "small") as HTMLButtonElement;
+  selBar.append(selAll, selDel, selAgain, selCancel);
+  selBar.hidden = true;
+  const selectable = () =>
+    jobs.filter((j) => j.kind !== "page" && j.kind !== "manga" && j.kind !== "game" && !isPassive(j) && !isSeries(j));
+  function paintSelBar(): void {
+    selBar.hidden = !selecting;
+    selDel.disabled = !selected.size;
+    selDel.textContent = `🗑 delete ${selected.size}`;
+    selAgain.disabled = offline || !selected.size;
+    selAgain.textContent = `↻ re-download ${selected.size}`;
+  }
+  const setSelecting = (on: boolean) => {
+    selecting = on;
+    selected.clear();
+    selectBtn.textContent = on ? "done" : "☐ select";
+    render();
+  };
+  selCancel.addEventListener("click", () => setSelecting(false));
+  selAll.addEventListener("click", () => {
+    const ids = selectable().map((j) => j.episode_id);
+    const allOn = ids.every((id) => selected.has(id));
+    selected.clear();
+    if (!allOn) for (const id of ids) selected.add(id);
+    render();
+  });
+  selAgain.addEventListener("click", () => {
+    if (!selected.size || selAgain.disabled) return;
+    for (const j of jobs)
+      if (selected.has(j.episode_id) && canDownload(j)) void startDownload(j.episode_id, j.title);
+    setSelecting(false);
+  });
+  selDel.addEventListener("click", async () => {
+    if (!selected.size || selDel.disabled) return;
+    const sel = jobs.filter((j) => selected.has(j.episode_id));
+    selDel.disabled = true;
+    selDel.textContent = `deleting ${sel.length}…`;
+    try {
+      const { gone, failed } = await removeJobs(sel);
+      jobs = jobs.filter((j) => !gone.includes(j.episode_id)); // gone from the list at once
+      if (failed.length) alert(`Not deleted:\n${failed.join("\n")}`);
+      setSelecting(false);
+    } catch (e) {
+      alert(`delete failed: ${(e as Error).message}`);
+      paintSelBar();
+      return;
+    }
+    void load(true);
+  });
+  const selectBtn = el("button", "small", "☐ select") as HTMLButtonElement;
+  selectBtn.addEventListener("click", () => setSelecting(!selecting));
 
   /** Pull prep docs for every curated episode in the background so "staged
       while online" implies "prep readable offline" — not only after a manual
@@ -1059,7 +1176,8 @@ export function queueView(): HTMLElement {
     paintDlAll();
     if (!c.status) render();
   });
-  toolbar.append(refresh, dlAll, controls.sort, backlog);
+  toolbar.append(refresh, dlAll, selectBtn, controls.sort, backlog);
+  root.appendChild(selBar);
   root.insertBefore(toolbar, status);
   root.insertBefore(dlAllStatus, status);
   root.insertBefore(controls.filters, status);

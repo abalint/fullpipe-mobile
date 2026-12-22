@@ -19,7 +19,7 @@ import type { ApiError } from "./api";
 import { getSettings, newId, recordViewSegment, setOpenViewSegment } from "./store";
 import { readLocalJson, SIDECAR_FORMAT } from "./video";
 import { dayKey, mergeRanges } from "./viewtime";
-import type { Definitions, MangaDoc, MangaVoiceClip, MangaVoiceIndex, TranscriptDoc, ViewSegment } from "./types";
+import type { Definitions, MangaDoc, MangaVoiceClip, MangaVoiceIndex, TranscriptDoc, ViewKind, ViewSegment } from "./types";
 
 export interface MangaRecord {
   docPath: string;
@@ -462,6 +462,8 @@ export interface ReadRecorderOpts {
   title: string;
   pageSecs: number;
   pageCount: number;
+  /** The medium the time counts as (default "read"). */
+  kind?: ViewKind;
   now?: () => Date;
 }
 
@@ -475,6 +477,7 @@ export class ReadRecorder {
   private seg: ViewSegment | null = null;
   private page: number | null = null;
   private since: number | null = null; // ms when the current page came on screen
+  private upTo: number | undefined; // how far into the page was shown (absent = all of it)
   private acc = 0; // seconds on the current page so far (across pauses)
 
   constructor(private readonly opts: ReadRecorderOpts) {}
@@ -488,7 +491,7 @@ export class ReadRecorder {
       id: newId(),
       episode_id: this.opts.episodeId,
       title: this.opts.title,
-      kind: "read",
+      kind: this.opts.kind ?? "read",
       day: dayKey(now),
       start: now.toISOString(),
       secs: 0,
@@ -512,17 +515,21 @@ export class ReadRecorder {
     if (this.seg && this.seg.day !== dayKey(now)) this.flush(); // midnight: a new day's sitting
     if (!this.seg) this.seg = this.open(now);
     const from = this.page * this.opts.pageSecs;
-    const to = from + this.opts.pageSecs;
+    const to = this.upTo ?? from + this.opts.pageSecs;
     (this.seg.played ??= []).push([from, to]);
     this.seg.secs += secs;
     if (to > this.seg.reached) this.seg.reached = to;
     setOpenViewSegment(this.seg); // checkpoint: a process kill keeps what was read
   }
 
-  /** Page `i` is on screen now. */
-  show(i: number): void {
-    if (i === this.page && this.since != null) return;
+  /** Page `i` is on screen now — up to pseudo-time `upTo` when its text is
+      still appearing line by line (a game); absent = the whole page. */
+  show(i: number, upTo?: number): void {
+    const same = i === this.page;
+    if (same) this.upTo = upTo;
+    if (same && this.since != null) return;
     this.settle();
+    this.upTo = upTo;
     this.page = i;
     this.since = this.nowMs();
   }

@@ -35,13 +35,14 @@ function el(tag: string, cls?: string, text?: string): HTMLElement {
   return n;
 }
 
-const KIND_ICON = { watch: "▶", listen: "🎧", read: "📖", write: "✍" } as const;
+const KIND_ICON = { watch: "▶", listen: "🎧", read: "📖", write: "✍", game: "🎮" } as const;
 
 /** "▶ 45m · 📖 15m · 🎧 20m · ✍ 10m" — zero sides are dropped, all zero reads "0m". */
-export function splitLabel(watch: number, listen: number, read = 0, write = 0): string {
+export function splitLabel(watch: number, listen: number, read = 0, write = 0, game = 0): string {
   const parts: string[] = [];
   if (watch > 0) parts.push(`${KIND_ICON.watch} ${fmtDur(watch)}`);
   if (read > 0) parts.push(`${KIND_ICON.read} ${fmtDur(read)}`);
+  if (game > 0) parts.push(`${KIND_ICON.game} ${fmtDur(game)}`);
   if (listen > 0) parts.push(`${KIND_ICON.listen} ${fmtDur(listen)}`);
   if (write > 0) parts.push(`${KIND_ICON.write} ${fmtDur(write)}`);
   return parts.length ? parts.join(" · ") : "0m";
@@ -50,8 +51,8 @@ export function splitLabel(watch: number, listen: number, read = 0, write = 0): 
 /** The small line under the today / this-week tiles: how the active figure
     splits (watching vs reading), the passive time beside it, and the
     writing done (output — never inside the big number). */
-export function passiveSub(listen: number, watch = 0, read = 0, write = 0): string {
-  const active = read > 0 ? `${KIND_ICON.watch} ${fmtDur(watch)} · ${KIND_ICON.read} ${fmtDur(read)} · ` : "";
+export function passiveSub(listen: number, watch = 0, read = 0, write = 0, game = 0): string {
+  const active = read > 0 || game > 0 ? `${splitLabel(watch, 0, read, 0, game)} · ` : "";
   const out = write > 0 ? ` · ${KIND_ICON.write} ${fmtDur(write)} written` : "";
   return `${active}${KIND_ICON.listen} ${fmtDur(listen)} passive${out}`;
 }
@@ -119,7 +120,7 @@ function dayBlock(d: DayTime, today: string, actions: ViewtimeActions): HTMLElem
   const block = el("div", "day");
   const head = el("div", "day-head");
   head.appendChild(el("span", "day-name", dayLabel(d.day, today)));
-  head.appendChild(el("span", "day-tot", splitLabel(d.watch, d.listen, d.read, d.write)));
+  head.appendChild(el("span", "day-tot", splitLabel(d.watch, d.listen, d.read, d.write, d.game)));
   block.appendChild(head);
   for (const e of d.episodes) block.appendChild(episodeRow(e, actions));
   return block;
@@ -132,7 +133,7 @@ function weekBlock(w: WeekTime, today: string, open: boolean, actions: ViewtimeA
   const det = el("details", "week") as HTMLDetailsElement;
   const sum = el("summary");
   sum.appendChild(el("span", "wk-range", weekLabel(w, today)));
-  sum.appendChild(el("span", "wk-tot", splitLabel(w.watch, w.listen, w.read, w.write)));
+  sum.appendChild(el("span", "wk-tot", splitLabel(w.watch, w.listen, w.read, w.write, w.game)));
   det.appendChild(sum);
   let built = false;
   const build = () => {
@@ -309,22 +310,25 @@ export function renderViewtime(
   let allListen = 0;
   let allRead = 0;
   let allWrite = 0;
+  let allGame = 0;
   for (const w of weeks) {
     allWatch += w.watch;
     allListen += w.listen;
     allRead += w.read;
     allWrite += w.write;
+    allGame += w.game;
   }
   const grid = el("div", "stat-grid time");
   // the big number is active input time — watching + reading (the split
   // sits small underneath); passive listening is never summed into it, and
   // neither is writing (output — its own tile, and on the small line)
-  const active = (t?: { watch: number; read: number }) => (t?.watch ?? 0) + (t?.read ?? 0);
+  const active = (t?: { watch: number; read: number; game: number }) => (t?.watch ?? 0) + (t?.read ?? 0) + (t?.game ?? 0);
   grid.append(
-    tile(fmtDur(active(todayT)), "today", passiveSub(todayT?.listen ?? 0, todayT?.watch, todayT?.read, todayT?.write), "accent"),
-    tile(fmtDur(active(weekT)), "this week", passiveSub(weekT?.listen ?? 0, weekT?.watch, weekT?.read, weekT?.write), "accent"),
+    tile(fmtDur(active(todayT)), "today", passiveSub(todayT?.listen ?? 0, todayT?.watch, todayT?.read, todayT?.write, todayT?.game), "accent"),
+    tile(fmtDur(active(weekT)), "this week", passiveSub(weekT?.listen ?? 0, weekT?.watch, weekT?.read, weekT?.write, weekT?.game), "accent"),
     tile(fmtDur(allWatch), "watched, all time", "active — in the player", "know"),
     tile(fmtDur(allRead), "read, all time", "active — manga reader", "know"),
+    ...(allGame ? [tile(fmtDur(allGame), "played, all time", "active — games", "know")] : []),
     tile(fmtDur(allListen), "listened, all time", "passive — background audio", "know"),
     tile(fmtDur(allWrite), "written, all time", "output — the Journal tab", "know"),
   );

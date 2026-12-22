@@ -71,7 +71,7 @@ export function broadcastChain(
   has: Has = onPhone,
   limit = 30,
 ): Job[] {
-  const groups = groupSeries(jobs.filter((j) => j.kind !== "page" && j.kind !== "manga" && !j.light)).series;
+  const groups = groupSeries(jobs.filter((j) => j.kind !== "page" && j.kind !== "manga" && j.kind !== "game" && !j.light)).series;
   if (!groups.length) return [];
   const cur = after.episodeId ? jobs.find((j) => j.episode_id === after.episodeId) : undefined;
   const afterSlug = cur?.series ?? after.slug ?? null;

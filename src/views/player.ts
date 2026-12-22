@@ -35,6 +35,7 @@ import { markSkippedForCleanup } from "../cleanup";
 import { arrivedByRollOn, noteArrival, recordChoice, recordSkip } from "../choice";
 import { broadcastOn, noteAired, setBroadcast } from "../broadcast";
 import { nextUp, noteHeard, noteSkipped, refreshUpNext, upNextChain } from "../upnext";
+import { isNewsClip, retireNewsClip } from "../newsclips";
 import { Capacitor } from "@capacitor/core";
 import type { PluginListenerHandle } from "@capacitor/core";
 import { Directory, Encoding, Filesystem } from "@capacitor/filesystem";
@@ -95,7 +96,7 @@ import {
   savePosition,
   savePositionLocal,
 } from "../video";
-import { downloadStatus } from "../downloads";
+import { bindDownloadButton, downloadStatus, watchDownloads } from "../downloads";
 import { chatButton } from "../chat-about";
 import type {
   GrammarPoint,
@@ -1065,8 +1066,21 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
     }
   })();
 
+  // The file won't play (gone, truncated, re-staged on the PC): offer the
+  // re-download right here — the one place it is ever needed — and load the
+  // fresh file when it lands.
   video.addEventListener("error", () => {
-    status.textContent = "⚠ playback failed — re-download the video from the queue screen";
+    status.textContent = "⚠ playback failed ";
+    const again = el("button", "small") as HTMLButtonElement;
+    status.appendChild(bindDownloadButton(again, { ep: episodeId, idle: "↻ re-download", prefix: "↻" }));
+    const off = watchDownloads(status, (c) => {
+      if (c.ep !== episodeId || c.status) return;
+      off();
+      if (c.error || !fileUri) return void (status.textContent = `⚠ download failed${c.error ? `: ${c.error}` : ""}`);
+      status.textContent = "";
+      video.src = Capacitor.convertFileSrc(fileUri);
+      video.load();
+    });
   });
 
   // --- up next ------------------------------------------------------------------
@@ -1104,8 +1118,11 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
     );
     const row = el("div", "btnrow");
     const downloaded = !!next && !!getVideoRecord(next.episode_id);
+    const clip = isNewsClip(job); // rolls on to the next news clip and deletes this one (newsclips.ts)
     if (next) {
-      upnext.appendChild(el("div", "muted", broadcastOn() && next.series ? "📺 up next" : "up next"));
+      upnext.appendChild(
+        el("div", "muted", clip ? "next news clip · this one is deleted" : broadcastOn() && next.series ? "📺 up next" : "up next"),
+      );
       upnext.appendChild(
         el(
           "div",
@@ -1128,6 +1145,17 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
       hideUpnext();
       noteArrival("auto"); // rolled on — the next video was not picked from a list
       location.hash = `#/player/${encodeURIComponent(next!.episode_id)}`;
+      if (clip) void retireNewsClip(episodeId);
+    }
+    if (clip && !next) {
+      // the last news clip on the phone: done with it, back to the list
+      const done = el("button", "primary", "✓ done · delete") as HTMLButtonElement;
+      done.addEventListener("click", () => {
+        hideUpnext();
+        location.hash = "#/queue";
+        void retireNewsClip(episodeId);
+      });
+      row.appendChild(done);
     }
     const stay = el("button", "", next ? "stay here" : "close") as HTMLButtonElement;
     stay.addEventListener("click", hideUpnext);
@@ -1180,6 +1208,9 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
     } else {
       location.hash = "#/queue"; // nothing ready on the phone — back to the list
     }
+    // a news clip goes now, not with tomorrow's sweep (newsclips.ts) — after
+    // the sitting above, so its played lines are credited first
+    if (isNewsClip(job)) void retireNewsClip(episodeId);
   });
   // keep today's order fresh for the next roll-on (quiet; offline keeps the last)
   void refreshUpNext();
@@ -1254,7 +1285,13 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
   });
   video.addEventListener("seeking", () => recorder.reanchor());
 
+  // `scrubbing` holds the bar still under the finger. It must end with the
+  // touch, not with `change`: a press that lands where the thumb already is
+  // changes nothing, and a touch the page takes over as a scroll is cancelled
+  // — neither fires `change`, and the bar would stay frozen for good.
   scrub.addEventListener("pointerdown", () => (scrubbing = true));
+  for (const ev of ["pointerup", "pointercancel", "lostpointercapture", "blur"])
+    scrub.addEventListener(ev, () => (scrubbing = false));
   scrub.addEventListener("input", () => {
     // audio mode seeks the native service on release (change) — per-input
     // bridge calls would flood MediaPlayer.seekTo; just preview the clock

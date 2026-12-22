@@ -46,10 +46,21 @@ import java.util.Map;
  * .part file, so the paths the player and passive service already use don't
  * change. The video is fetched with a Range header when a .part is left
  * over, so a killed download resumes instead of starting over.
+ *
+ * cancel() stops one episode or all of them — from the notification's
+ * Cancel / Cancel all, or from the app (tap a live ⬇ button). A cancelled
+ * download leaves no .part and reports error "cancelled", which is not a
+ * failure: no retry label, no "download failed" summary.
  */
 public class VideoDownloadService extends Service {
 
     static final String ACTION_ENQUEUE = "app.fullpipe.mobile.download.ENQUEUE";
+    /** Cancel EXTRA_EPISODE (the notification's Cancel), or everything when
+        the extra is absent (its Cancel all). */
+    static final String ACTION_CANCEL = "app.fullpipe.mobile.download.CANCEL";
+    static final String EXTRA_EPISODE = "episodeId";
+    /** The result error of a download the user stopped — not a failure. */
+    static final String CANCELLED = "cancelled";
 
     private static final String CHANNEL_ID = "video_downloads";
     private static final int NOTIF_ID = 42;
@@ -110,6 +121,11 @@ public class VideoDownloadService extends Service {
     private static long currentBytes = 0;
     private static long currentTotal = -1;
     private static String currentPhase = "queued";
+    /** Set by cancel() for the job in flight; the worker checks it between
+        reads and waits, and the open connection is dropped so a blocked read
+        returns at once. Reset when the next job starts. */
+    private static volatile boolean cancelCurrent = false;
+    private static volatile HttpURLConnection currentConn;
     private static volatile VideoDownloadService instance;
 
     /** Queue an episode (no-op when it's already queued or in flight). The
@@ -151,6 +167,58 @@ public class VideoDownloadService extends Service {
         return out;
     }
 
+    /** Stop one episode (queued or in flight), or every one when episodeId
+        is null. A queued job is dropped here and gets its "cancelled" result
+        at once; the job in flight stops within a read and reports through
+        the worker as usual. Returns whether anything was cancelled. */
+    static boolean cancel(Context ctx, String episodeId) {
+        List<Job> dropped = new ArrayList<>();
+        boolean hit = false;
+        synchronized (lock) {
+            for (java.util.Iterator<Job> it = queue.iterator(); it.hasNext(); ) {
+                Job j = it.next();
+                if (episodeId == null || j.episodeId.equals(episodeId)) {
+                    it.remove();
+                    dropped.add(j);
+                }
+            }
+            if (current != null && (episodeId == null || current.episodeId.equals(episodeId))) {
+                cancelCurrent = true;
+                hit = true;
+            }
+        }
+        if (hit) {
+            HttpURLConnection c = currentConn;
+            if (c != null) {
+                // disconnect() can touch the network on some stacks — keep it
+                // off the caller's (possibly main) thread
+                new Thread(c::disconnect, "fp-download-cancel").start();
+            }
+        }
+        for (Job j : dropped) {
+            JSONObject r = cancelledResult(j.episodeId);
+            storeResult(ctx, j.episodeId, r);
+            Listener l = listener;
+            if (l != null) l.onDone(j.episodeId, r);
+        }
+        VideoDownloadService s = instance;
+        if (s != null) s.refreshNotification();
+        return hit || !dropped.isEmpty();
+    }
+
+    private static JSONObject cancelledResult(String episodeId) {
+        JSONObject r = new JSONObject();
+        try {
+            r.put("episodeId", episodeId);
+            r.put("ok", false);
+            r.put("error", CANCELLED);
+            r.put("files", new JSONObject());
+            r.put("at", System.currentTimeMillis());
+        } catch (JSONException ignored) {
+        }
+        return r;
+    }
+
     static VideoDownloadService get() {
         return instance;
     }
@@ -184,6 +252,8 @@ public class VideoDownloadService extends Service {
         // must be in the foreground within seconds of startForegroundService,
         // whatever the intent was
         goForeground(buildNotification());
+        if (intent != null && ACTION_CANCEL.equals(intent.getAction()))
+            cancel(this, intent.getStringExtra(EXTRA_EPISODE));
         synchronized (lock) {
             if (worker == null || !worker.isAlive()) {
                 worker = new Thread(this::drain, "fp-download");
@@ -238,6 +308,7 @@ public class VideoDownloadService extends Service {
                     currentBytes = 0;
                     currentTotal = -1;
                     currentPhase = job == null ? "queued" : "video";
+                    cancelCurrent = false;
                 }
                 if (job == null) break;
                 lastNotifAt = 0;
@@ -246,9 +317,9 @@ public class VideoDownloadService extends Service {
                 synchronized (lock) {
                     current = null;
                 }
-                storeResult(job.episodeId, result);
+                storeResult(this, job.episodeId, result);
                 if (result.optBoolean("ok")) finishedOk++;
-                else failedTitles.add(job.title);
+                else if (!CANCELLED.equals(result.optString("error"))) failedTitles.add(job.title);
                 Listener l = listener;
                 if (l != null) l.onDone(job.episodeId, result);
             }
@@ -265,6 +336,10 @@ public class VideoDownloadService extends Service {
         JSONObject files = new JSONObject();
         boolean ok = true;
         String error = null;
+        // what was on disk before this job: a cancelled RE-download must not
+        // take the copy the phone already had (it still has its record)
+        java.util.Set<String> had = new java.util.HashSet<>();
+        for (FileSpec g : job.files) if (new File(getFilesDir(), g.path).exists()) had.add(g.path);
         try {
             result.put("episodeId", job.episodeId);
             for (FileSpec f : job.files) {
@@ -274,6 +349,17 @@ public class VideoDownloadService extends Service {
                 try {
                     download(f, job);
                     files.put(f.path, true);
+                } catch (CancelledException e) {
+                    // the user stopped it: leave nothing behind (a finished
+                    // video with no record would be an orphan nobody can see)
+                    for (FileSpec g : job.files) {
+                        if (had.contains(g.path)) continue;
+                        //noinspection ResultOfMethodCallIgnored
+                        new File(getFilesDir(), g.path).delete();
+                    }
+                    ok = false;
+                    error = CANCELLED;
+                    break;
                 } catch (IOException e) {
                     files.put(f.path, false);
                     if (f.required) {
@@ -307,11 +393,13 @@ public class VideoDownloadService extends Service {
         IOException last = null;
         long restoreSince = 0;
         for (int attempt = 0; attempt < ATTEMPTS; attempt++) {
-            if (attempt > 0) SystemClock.sleep(1500L * attempt);
+            if (attempt > 0) pause(1500L * attempt, part);
+            checkCancelled(part);
             long have = part.exists() ? part.length() : 0;
             HttpURLConnection c = null;
             try {
                 c = (HttpURLConnection) new URL(f.url).openConnection();
+                currentConn = c;
                 c.setConnectTimeout(CONNECT_TIMEOUT_MS);
                 c.setReadTimeout(READ_TIMEOUT_MS);
                 c.setInstanceFollowRedirects(true);
@@ -346,7 +434,7 @@ public class VideoDownloadService extends Service {
                     if (f.required) report(job, 0, -1);
                     c.disconnect();
                     c = null;
-                    SystemClock.sleep(wait);
+                    pause(wait, part);
                     attempt--; // polling is not a failed attempt
                     continue;
                 } else {
@@ -362,6 +450,7 @@ public class VideoDownloadService extends Service {
                     byte[] buf = new byte[64 * 1024];
                     int n;
                     while ((n = in.read(buf)) > 0) {
+                        if (cancelCurrent) break;
                         out.write(buf, 0, n);
                         done += n;
                         long now = SystemClock.elapsedRealtime();
@@ -371,25 +460,53 @@ public class VideoDownloadService extends Service {
                         }
                     }
                 }
+                checkCancelled(part);
                 if (total >= 0 && done != total)
                     throw new IOException("connection dropped at " + done + "/" + total);
                 if (f.required) report(job, done, total >= 0 ? total : done);
                 if (dest.exists() && !dest.delete()) throw new IOException("cannot replace " + dest);
                 if (!part.renameTo(dest)) throw new IOException("cannot move " + part);
                 return;
-            } catch (HttpStatusException e) {
+            } catch (HttpStatusException | CancelledException e) {
                 //noinspection ResultOfMethodCallIgnored
                 part.delete();
                 throw e;
             } catch (IOException e) {
+                // a cancel drops the connection mid-read: report the cancel,
+                // not the socket error it caused
+                checkCancelled(part);
                 last = e;
             } finally {
+                currentConn = null;
                 if (c != null) c.disconnect();
             }
         }
         //noinspection ResultOfMethodCallIgnored
         part.delete();
         throw last != null ? last : new IOException("download failed");
+    }
+
+    private static class CancelledException extends IOException {
+        CancelledException() {
+            super(CANCELLED);
+        }
+    }
+
+    private static void checkCancelled(File part) throws CancelledException {
+        if (!cancelCurrent) return;
+        //noinspection ResultOfMethodCallIgnored
+        part.delete();
+        throw new CancelledException();
+    }
+
+    /** A sleep a cancel cuts short (retry back-off, the 503 restore poll). */
+    private static void pause(long ms, File part) throws CancelledException {
+        long until = SystemClock.elapsedRealtime() + ms;
+        while (SystemClock.elapsedRealtime() < until) {
+            checkCancelled(part);
+            SystemClock.sleep(Math.min(250L, Math.max(1L, until - SystemClock.elapsedRealtime())));
+        }
+        checkCancelled(part);
     }
 
     private static class HttpStatusException extends IOException {
@@ -422,8 +539,8 @@ public class VideoDownloadService extends Service {
 
     // --- results awaiting the JS ack -------------------------------------------
 
-    private void storeResult(String episodeId, JSONObject result) {
-        SharedPreferences prefs = getSharedPreferences(RESULTS_PREFS, MODE_PRIVATE);
+    private static void storeResult(Context ctx, String episodeId, JSONObject result) {
+        SharedPreferences prefs = ctx.getSharedPreferences(RESULTS_PREFS, Context.MODE_PRIVATE);
         prefs.edit().putString(episodeId, result.toString()).apply();
     }
 
@@ -446,6 +563,11 @@ public class VideoDownloadService extends Service {
     }
 
     // --- notifications ---------------------------------------------------------
+
+    private void refreshNotification() {
+        lastNotifAt = SystemClock.elapsedRealtime();
+        notifications.notify(NOTIF_ID, buildNotification());
+    }
 
     private Notification buildNotification() {
         Job job;
@@ -471,6 +593,8 @@ public class VideoDownloadService extends Service {
             b.setContentTitle("Preparing download…").setProgress(0, 0, true);
         } else {
             b.setContentTitle(job.title);
+            b.addAction(0, "Cancel", cancelIntent(job.episodeId));
+            if (waiting > 0) b.addAction(0, "Cancel all", cancelIntent(null));
             String more = waiting > 0 ? " · " + waiting + " more queued" : "";
             if ("sidecars".equals(phase)) {
                 b.setContentText("finishing" + more).setProgress(0, 0, true);
@@ -510,6 +634,15 @@ public class VideoDownloadService extends Service {
         notifications.notify(NOTIF_SUMMARY_ID, n);
         failedTitles.clear();
         finishedOk = 0;
+    }
+
+    /** The notification's Cancel (one episode) / Cancel all (null). */
+    private PendingIntent cancelIntent(String episodeId) {
+        Intent i = new Intent(this, VideoDownloadService.class).setAction(ACTION_CANCEL);
+        if (episodeId != null) i.putExtra(EXTRA_EPISODE, episodeId);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT
+                | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+        return PendingIntent.getService(this, episodeId == null ? 2 : 1, i, flags);
     }
 
     private PendingIntent openApp() {

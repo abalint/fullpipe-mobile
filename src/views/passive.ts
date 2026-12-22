@@ -7,7 +7,7 @@
 import { api } from "../api";
 import { buildPlaylist, PassiveAudio, resolveStartIndex } from "../audio";
 import type { PassiveAudioState } from "../audio";
-import { cacheJobs, getCachedJobs } from "../store";
+import { cacheJobs, getCachedJobs, withoutDeleted } from "../store";
 import { clearPosition, getVideoRecord, savePosition } from "../video";
 import { bindDownloadButton, downloadStatus, watchDownloads } from "../downloads";
 import { fmtClock } from "./player";
@@ -233,7 +233,7 @@ export function passiveView(): HTMLElement {
           : "nothing here yet — 🎧 a watched episode on the Queue tab";
     list.textContent = "";
     for (const j of rows)
-      list.appendChild(swipeable(jobRow(j), () => void removeJob(j, () => void load(), offline)));
+      list.appendChild(swipeable(jobRow(j), () => removeJob(j, () => { jobs = withoutDeleted(jobs); render(); void load(); }, offline)));
     // memory of a still-playable episode → "play all" is really a resume
     playAll.textContent = rows.some(
       (j) => j.episode_id === lastEp && getVideoRecord(j.episode_id),
