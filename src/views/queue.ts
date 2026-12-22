@@ -5,7 +5,7 @@
 // a queued close-out reads as watched.
 
 import { sweepDone } from "../cleanup";
-import { noteArrival, noteSurface } from "../choice";
+import { noteSurface } from "../choice";
 import { api, ApiError } from "../api";
 import { cancelTapSync } from "../livesync";
 import {
@@ -30,7 +30,6 @@ import {
   withoutDeleted,
 } from "../store";
 import { flushOutbox, flushSoon } from "../sync";
-import { broadcastStart, setBroadcast } from "../broadcast";
 import { currentSeason, epLabel, finishedEpisodes, groupSeries, isDone, isSeries, nextThumb, nextToWatch, seasonsOf } from "../series";
 import type { SeriesGroup } from "../series";
 import { filterJobs, listControls, sortJobs } from "../listfilter";
@@ -53,7 +52,7 @@ const HAS_VIDEO: JobState[] = ["prepared", "staged", "reconciled"];
 // a row offers ⬇ in those states, and again once watched (the server keeps
 // video.mp4 after the close-out — MOBILE.md retention — so a rewatch is one
 // tap; "⬇ download all" still sweeps only the unwatched set)
-const canDownload = (job: Job) => HAS_VIDEO.includes(job.state) || isDone(job);
+export const canDownload = (job: Job) => HAS_VIDEO.includes(job.state) || isDone(job);
 // curated and unwatched — what counts toward the backlog-hours readout
 const STAGED_UNWATCHED: JobState[] = ["staged", "reconciled"];
 // the server is actively working these — the list auto-refreshes while any exist
@@ -628,9 +627,9 @@ export async function removeJob(job: Job, reload: () => void, _offline = false):
 const collapsedKey = (slug: string) => `fp.series.collapsed.${slug}`;
 
 /** A collapsible shell: caret + title + trailing note over `body`, the open /
-    closed state remembered under `key`. Shared by the per-series blocks and
-    the section that gathers them. */
-function collapsible(
+    closed state remembered under `key`. Shared by the per-series blocks, the
+    Series page's shelves and the queue's news clips. */
+export function collapsible(
   key: string,
   cls: string,
   title: string,
@@ -652,52 +651,6 @@ function collapsible(
   const body = el("div", "series-body");
   block.append(head, body);
   return { block, head, body };
-}
-
-/** Every series on the queue under one collapsible "Series" header, split
-    into two collapsible shelves: series with at least one episode downloaded
-    ("On phone") and series with nothing downloaded yet ("Not on phone"). Each
-    series stays its own collapsible block inside its shelf. Returns null when
-    there are no series to show. */
-export function seriesSection(
-  groups: SeriesGroup[],
-  rerender: () => void,
-  onRatingTouch?: () => void,
-  offline = false,
-  finished?: ReadonlySet<string>,
-): HTMLElement | null {
-  if (!groups.length) return null;
-  const onPhone = groups.filter((g) => g.episodes.some((j) => getVideoRecord(j.episode_id)));
-  const elsewhere = groups.filter((g) => !g.episodes.some((j) => getVideoRecord(j.episode_id)));
-  const section = collapsible(
-    "fp.series.section.collapsed",
-    "series-section",
-    "Series",
-    `${groups.length} · ${onPhone.length} on phone`,
-  );
-  // 📺 broadcast (broadcast.ts): the shows on the phone taking turns, one
-  // episode each, like a TV channel. Starts where the rotation left off.
-  const first = broadcastStart(groups.flatMap((g) => g.episodes), finished);
-  if (first) {
-    const tv = el("a", "small btn series-tv", "📺 ▶") as HTMLAnchorElement;
-    tv.title = "broadcast — cycle through the series on the phone";
-    tv.href = `#/player/${encodeURIComponent(first.episode_id)}`;
-    tv.addEventListener("click", (e) => {
-      e.stopPropagation();
-      setBroadcast(true);
-      noteArrival("auto"); // the channel chose the episode, not a tap on its row
-    });
-    section.head.appendChild(tv);
-  }
-  const shelf = (key: string, title: string, list: SeriesGroup[], defaultCollapsed: boolean) => {
-    if (!list.length) return;
-    const sub = collapsible(key, "series-shelf", title, `${list.length}`, defaultCollapsed);
-    for (const g of list) sub.body.appendChild(seriesBlock(g, rerender, onRatingTouch, offline, finished));
-    section.body.appendChild(sub.block);
-  };
-  shelf("fp.series.shelf.onphone.collapsed", "On phone", onPhone, false);
-  shelf("fp.series.shelf.elsewhere.collapsed", "Not on phone", elsewhere, true);
-  return section.block;
 }
 
 /** A "⬇ … (n)" button that sends every episode in `eps` not yet on the
@@ -756,7 +709,8 @@ function bulkRemoveButton(label: string, eps: Job[], name: string, rerender: () 
 
 const seasonKey = (slug: string, season: number) => `fp.series.season.${slug}.${season}`;
 
-/** One series on the queue: a header (title · progress · thumbs · collapse
+/** One series, on its own page (views/series.ts) and among the News tab's
+    videos: a header (title · progress · thumbs · collapse
     toggle) over an action strip (resume / fetch the next episode, fetch /
     remove the whole set — 2026-10-16, all moved off the header so they sit
     under the fold, above the first episode) and the episodes in playlist
@@ -905,11 +859,11 @@ export function queueView(): HTMLElement {
   const controls = listControls("fp.queue", () => render());
 
   function render(): void {
-    if (!offline) status.textContent = jobs.some((j) => !isPassive(j)) ? "" : "queue is empty";
+    if (!offline) status.textContent = jobs.some((j) => !isPassive(j) && !isSeries(j)) ? "" : "queue is empty";
     list.textContent = "";
     // one pass over the local view log per render, not per row
     const finished = finishedEpisodes(jobs, getViewLog());
-    const total = backlogSeconds(jobs, finished);
+    const total = backlogSeconds(jobs.filter((j) => !isSeries(j)), finished);
     backlog.textContent = total > 0 ? hms(total) : "";
     const rerender = () => void load();
     const onRatingTouch = () => (lastRatingTouch = Date.now());
@@ -924,17 +878,25 @@ export function queueView(): HTMLElement {
       row.appendChild(main);
       list.appendChild(row);
     }
-    // passive-shelved episodes live on the Listen tab, page jobs on Pages
+    // passive-shelved episodes live on the Listen tab, page jobs on Pages,
+    // box sets on the Series page (2026-12-22) — one line here leads there
+    const sets = groupSeries(
+      jobs.filter((j) => isSeries(j) && j.kind !== "manga" && j.kind !== "game" && !isPassive(j)),
+    ).series;
+    if (sets.length && !selecting) {
+      const here = sets.filter((g) => downloadedSeriesEpisodes(g.episodes).length).length;
+      const link = el("a", "series-link") as HTMLAnchorElement;
+      link.href = "#/series";
+      link.append(el("span", "series-title", "Series"), el("span", "muted", `${here} on phone · ${sets.length} in all ›`));
+      list.appendChild(link);
+    }
     const mine = jobs.filter(
-      (j) => j.kind !== "page" && j.kind !== "manga" && j.kind !== "game" && !isPassive(j) && !j.light,
+      (j) => j.kind !== "page" && j.kind !== "manga" && j.kind !== "game" && !isPassive(j) && !j.light && !isSeries(j),
     );
     const { sort, filter } = controls.current();
     const shown = sortJobs(filterJobs(mine, filter, undefined, undefined, finished), sort);
     controls.update(mine, shown.length);
     if (!offline && mine.length && !shown.length) status.textContent = "nothing matches the filters";
-    const grouped = groupSeries(shown);
-    const section = seriesSection(grouped.series, rerender, onRatingTouch, offline, finished);
-    if (section && !selecting) list.appendChild(section);
     // a delete repaints from local state at once; the server catches up
     const afterDelete = () => {
       jobs = withoutDeleted(jobs);
@@ -947,7 +909,7 @@ export function queueView(): HTMLElement {
         : swipeable(jobRow(j, rerender, onRatingTouch, offline, finished), () =>
             removeJob(j, afterDelete, offline),
           );
-    for (const j of grouped.standalone) list.appendChild(row(j));
+    for (const j of shown) list.appendChild(row(j));
     // news clips (the front page's related videos): watched from their
     // article, listed here folded away so they can still be managed/deleted
     const clips = jobs.filter((j) => j.light && !isPassive(j));

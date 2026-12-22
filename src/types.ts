@@ -647,6 +647,19 @@ export interface ViewSegment {
   played?: [number, number][];
 }
 
+/** GET /series/library: a show or film on the media server that has never
+    been ingested, and whether the server is still reading the shelves. */
+export interface LibraryItem {
+  title: string;
+  year: number | null;
+  episodes: number;
+  kind: "anime" | "drama" | "movie";
+}
+export interface SeriesLibrary {
+  items: LibraryItem[];
+  scanning: boolean;
+}
+
 /** A series' thumbs verdict: double / single thumbs down, single / double
     thumbs up (series.ts nextThumb cycles them). */
 export type SeriesRating = -2 | -1 | 1 | 2;

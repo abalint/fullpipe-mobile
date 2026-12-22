@@ -11,6 +11,11 @@
 import { shareSeen } from "./games";
 import type { Job, SeriesRating, ViewSegment } from "./types";
 
+/** The list an episode is picked from: its show's page, else the queue. */
+export function listHref(j: Job | undefined): string {
+  return j?.series ? `#/series/${encodeURIComponent(j.series)}` : "#/queue";
+}
+
 export interface SeriesGroup {
   slug: string;
   title: string;

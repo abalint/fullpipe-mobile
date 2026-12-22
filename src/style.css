@@ -247,7 +247,7 @@ input, .field select {
   background: color-mix(in srgb, var(--muted) 25%, transparent); }
 .watchbar-fill { height: 100%; background: var(--accent); }
 
-.toolbar select.sort, .filters select.sort {
+.toolbar select.sort, .filters select.sort, .sp-shelf select.sort {
   font: inherit; font-size: .8rem; padding: 5px 8px; border-radius: 8px;
   border: 1px solid var(--border); background: var(--card); color: var(--fg);
   min-width: 0;
@@ -737,18 +737,46 @@ button.more { display: block; margin: 12px auto 24px; }
                              overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .series-head .muted { font-size: .8rem; }
 .series.collapsed .series-body { display: none; }
-/* the queue's Series section: one outer collapsible over two shelves (on
-   phone / not on phone), each shelf a collapsible over its series blocks */
+/* the queue's folded News clips section */
 .series-section { margin: 14px 0 6px; background: var(--card); border-radius: 10px;
                   padding: 4px 10px 6px; }
 .series-section > .series-head .series-title { font-size: 1.05rem; }
 .series-section.collapsed > .series-body { display: none; }
-.series-shelf { margin: 4px 0 2px 4px; }
-.series-shelf > .series-head { padding: 4px 2px; }
-.series-shelf > .series-head .series-title { font-weight: 500; font-size: .95rem; opacity: .85; }
-.series-shelf.collapsed > .series-body { display: none; }
-.series-shelf > .series-body { padding-left: 8px; }
-.series-shelf .series { margin: 6px 0 4px; }
+/* the queue's one line to the Series page */
+.series-link { display: flex; align-items: center; gap: 8px; margin: 6px 0 10px; padding: 10px 12px;
+               background: var(--card); border-radius: 10px; color: var(--fg); text-decoration: none; }
+.series-link .series-title { flex: 1; font-weight: 600; }
+.series-link .muted { font-size: .8rem; }
+/* the Series page (views/series.ts): shelves of shows */
+.sp-search { width: 100%; font: inherit; padding: 8px 12px; margin-bottom: 8px; border-radius: 10px;
+             border: 1px solid var(--border); background: var(--card); color: var(--fg); }
+.sp-tabs { display: flex; margin-bottom: 8px; border-bottom: 1px solid var(--border); }
+.sp-tabs button { flex: 1; border: 0; border-radius: 0; background: none; padding: 8px 4px; font-size: .88rem;
+                  color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.sp-tabs button.on { color: var(--accent); font-weight: 600; border-bottom-color: var(--accent); }
+.sp-have { display: flex; align-items: baseline; gap: 10px; padding: 6px 2px; border-bottom: 1px solid var(--border); }
+.sp-have-title { flex: 1; min-width: 0; line-height: 1.4; }
+.sp-have .muted { flex: none; font-size: .78rem; }
+.sp-shelf { margin: 10px 0 18px; }
+.sp-shelf.collapsed > .series-body { display: none; }
+.sp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px 12px; }
+.sp-card, .sp-open { color: var(--fg); text-decoration: none; min-width: 0; }
+.sp-poster { aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; background: var(--card); }
+.sp-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.sp-title { font-weight: 600; font-size: .9rem; line-height: 1.35; margin-top: 5px; overflow: hidden;
+            display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.sp-facts { color: var(--muted); font-size: .78rem; line-height: 1.5; }
+.sp-row { display: flex; align-items: center; gap: 10px; padding: 5px 0; }
+.sp-open { flex: 1; display: flex; align-items: center; gap: 12px; }
+.sp-open .sp-poster { flex: none; width: 112px; }
+.sp-open .sp-title { margin-top: 0; }
+.sp-words { min-width: 0; }
+.sp-row > .btn, .sp-row > button { flex: none; }
+.sp-shelf select.sort { display: block; margin: 0 0 10px; }
+.sp-more { display: block; margin: 12px auto 0; }
+.series-page .series > .series-head { flex-wrap: wrap; }
+.series-page .series > .series-head .series-title { white-space: normal; flex-basis: 70%; font-size: 1.05rem; }
+.sp-back { display: inline-block; padding: 2px 0 8px; color: var(--accent); text-decoration: none; }
 /* the whole-set action strip (2026-10-16): fetch / remove every episode, the
    first thing under a series header, above the first episode row */
 .series-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap;

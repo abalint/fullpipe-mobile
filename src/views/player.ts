@@ -55,7 +55,7 @@ import {
 } from "../highlight";
 import { onWords, listOf, listOfToken, refreshWords } from "../words";
 import { segsNode, tokenSpan } from "../prep-render";
-import { epLabel } from "../series";
+import { epLabel, listHref } from "../series";
 import {
   autoplayNext,
   cachePrep,
@@ -747,7 +747,7 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
       return;
     }
     if (!audioMode) video.pause();
-    void removeJob(j, () => (location.hash = "#/queue"));
+    void removeJob(j, () => (location.hash = listHref(j)));
   });
 
   // Passive = done watching, shelve onto the Listen tab. The server only
@@ -1060,7 +1060,7 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
         playNext.addEventListener("click", go);
         row.appendChild(playNext);
       } else {
-        upnext.appendChild(el("div", "muted", "not on the phone yet — ⬇ it from the queue"));
+        upnext.appendChild(el("div", "muted", "not on the phone yet — ⬇ it from its list"));
       }
     }
     function go() {
@@ -1128,7 +1128,7 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
       noteArrival("skip");
       location.hash = `#/player/${encodeURIComponent(target.episode_id)}`;
     } else {
-      location.hash = "#/queue"; // nothing ready on the phone — back to the list
+      location.hash = listHref(job); // nothing ready on the phone — back to the list
     }
     // a news clip goes now, not with tomorrow's sweep (newsclips.ts) — after
     // the sitting above, so its played lines are credited first

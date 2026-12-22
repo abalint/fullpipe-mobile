@@ -1,5 +1,5 @@
 // Broadcast: the box sets on the phone played like a TV channel (2026-11-30).
-// The 📺 button on the queue's Series header starts it; from then on the
+// The 📺 button on the Series page (On phone) starts it; from then on the
 // roll-on (end card, ⏩, the audio service's playlist — upnext.ts) does not
 // stay inside one show but takes turns: one episode of a series, then the
 // next series' next episode, round and round, each show advancing in its own

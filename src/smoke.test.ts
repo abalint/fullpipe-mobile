@@ -38,7 +38,7 @@ import {
 } from "./store";
 import { flushOutbox } from "./sync";
 import { api, ApiError } from "./api";
-import { backlogSeconds, hms, jobRow, pendingSeriesDownloads, pendingVideoDownloads, seriesBlock, seriesSection, sortJobs, thumbOfStar, thumbsBlock, verdictBar }
+import { backlogSeconds, hms, jobRow, pendingSeriesDownloads, pendingVideoDownloads, seriesBlock, sortJobs, thumbOfStar, thumbsBlock, verdictBar }
   from "./views/queue";
 import { groupSeries } from "./series";
 import { statsView } from "./views/stats";
@@ -951,60 +951,5 @@ describe("thumbsBlock (whole-series thumbs)", () => {
     expect(typeof posted[0].body.review_id).toBe("string");
     expect(pendingSeriesRating("hotspot")).toBeNull();
     vi.unstubAllGlobals();
-  });
-});
-
-describe("seriesSection (the queue's collapsible Series shelf)", () => {
-  const ep = (slug: string, n: number): Job =>
-    ({
-      episode_id: `ser_${slug}_e0${n}`, source: `series://${slug}/${n}`, state: "staged",
-      title: `${slug} EP0${n}`, series: slug, series_title: slug.toUpperCase(), ep_no: n,
-    }) as Job;
-  beforeEach(() => localStorage.clear());
-
-  it("returns null with no series", () => {
-    expect(seriesSection([], () => {})).toBeNull();
-  });
-
-  it("splits series into on-phone / not-on-phone shelves, each series still its own block", () => {
-    localStorage.setItem("fp.video.ser_alpha_e01", JSON.stringify({ path: "x", bytes: 1 }));
-    const groups = groupSeries([ep("alpha", 1), ep("alpha", 2), ep("beta", 1)]).series;
-    const section = seriesSection(groups, () => {})!;
-    expect(section.classList.contains("series-section")).toBe(true);
-    expect(section.querySelector(":scope > .series-head .series-title")!.textContent).toBe("Series");
-    expect(section.querySelector(":scope > .series-head .series-title + .muted")!.textContent)
-      .toBe("2 · 1 on phone");
-    // 📺 broadcast: starts at the one episode that can air, and switches the mode on
-    const tv = section.querySelector<HTMLAnchorElement>(":scope > .series-head .series-tv")!;
-    expect(tv.getAttribute("href")).toBe("#/player/ser_alpha_e01");
-    tv.addEventListener("click", (e) => e.preventDefault());
-    tv.click();
-    expect(localStorage.getItem("fp.broadcast.on")).toBe("1");
-    expect(section.classList.contains("collapsed")).toBe(false); // the tap did not fold the section
-    const shelves = [...section.querySelectorAll(":scope > .series-body > .series-shelf")];
-    expect(shelves.map((s) => s.querySelector(".series-title")!.textContent)).toEqual([
-      "On phone", "Not on phone",
-    ]);
-    expect([...shelves[0].querySelectorAll(":scope > .series-body > .series .series-title")]
-      .map((e) => e.textContent)).toEqual(["ALPHA"]);
-    expect([...shelves[1].querySelectorAll(":scope > .series-body > .series .series-title")]
-      .map((e) => e.textContent)).toEqual(["BETA"]);
-    // not-on-phone starts folded, on-phone open, the section open
-    expect(section.classList.contains("collapsed")).toBe(false);
-    expect(shelves[0].classList.contains("collapsed")).toBe(false);
-    expect(shelves[1].classList.contains("collapsed")).toBe(true);
-  });
-
-  it("omits an empty shelf and remembers the section's fold", () => {
-    const section = seriesSection(groupSeries([ep("beta", 1)]).series, () => {})!;
-    const shelves = [...section.querySelectorAll(".series-shelf")];
-    expect(shelves.map((s) => s.querySelector(".series-title")!.textContent)).toEqual(["Not on phone"]);
-    (section.querySelector(":scope > .series-head") as HTMLElement).click();
-    expect(section.classList.contains("collapsed")).toBe(true);
-    expect(localStorage.getItem("fp.series.section.collapsed")).toBe("1");
-    // a shelf the user opened stays open on the next render
-    (shelves[0].querySelector(":scope > .series-head") as HTMLElement).click();
-    const again = seriesSection(groupSeries([ep("beta", 1)]).series, () => {})!;
-    expect(again.querySelector(".series-shelf")!.classList.contains("collapsed")).toBe(false);
   });
 });

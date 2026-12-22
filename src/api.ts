@@ -20,6 +20,7 @@ import type {
   WordTable,
   PrepDoc,
   SeriesRating,
+  SeriesLibrary,
   Stats,
   TapBatch,
   TapMark,
@@ -231,6 +232,10 @@ export const api = {
   newsUrl: (id: string) => `${base()}/news/${encodeURIComponent(id)}`,
   // the item's picture (tools.thumbs; media auth — it is an <img> src too)
   newsThumbUrl: (id: string) => withToken(`${base()}/thumb/${encodeURIComponent(id)}`),
+  // what the media server holds that was never ingested (tools.holdings)
+  getSeriesLibrary: () => request<SeriesLibrary>("/series/library"),
+  // a box set's picture (tools.posters; an <img> src)
+  seriesPosterUrl: (slug: string) => withToken(`${base()}/series/${encodeURIComponent(slug)}/poster`),
   // the order autoplay / skip roll through the ready standalone videos in
   getUpNext: () => request<UpNext>("/upnext"),
   // one behaviour event (what was picked, and what else was on offer)
