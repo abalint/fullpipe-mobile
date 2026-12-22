@@ -234,7 +234,7 @@ export const api = {
   newsThumbUrl: (id: string) => withToken(`${base()}/thumb/${encodeURIComponent(id)}`),
   // what the media server holds that was never ingested (tools.holdings)
   getSeriesLibrary: () => request<SeriesLibrary>("/series/library"),
-  // a box set's picture (tools.posters; an <img> src)
+  // a box set's picture (tools.posters), pulled to a file by posters.ts
   seriesPosterUrl: (slug: string) => withToken(`${base()}/series/${encodeURIComponent(slug)}/poster`),
   // the order autoplay / skip roll through the ready standalone videos in
   getUpNext: () => request<UpNext>("/upnext"),

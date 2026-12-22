@@ -12,6 +12,7 @@ import { bindDownloadButton, downloadStatus, watchDownloads } from "../downloads
 import { epLabel, finishedEpisodes, groupSeries, nextToWatch, thumbLabel } from "../series";
 import { comprehension, episodeSecs, KINDS, kindOf, matches, onShelf, READY_SORTS, shelve } from "../shelves";
 import type { ReadySort, SeriesKind, Shelf, ShelfEntry } from "../shelves";
+import { forgetPoster, posterSrc } from "../posters";
 import { cacheJobs, getCachedJobs, getViewLog, pendingSeriesRating } from "../store";
 import { getVideoRecord } from "../video";
 import { canDownload, collapsible, fmtDur, isPassive, seriesBlock } from "./queue";
@@ -99,16 +100,17 @@ function loadJobs(root: HTMLElement, status: HTMLElement, paint: (jobs: Job[], o
 function poster(slug: string): HTMLElement {
   const box = el("div", "sp-poster");
   const img = el("img") as HTMLImageElement;
-  img.loading = "lazy";
   img.decoding = "async";
   img.alt = "";
-  img.addEventListener("error", () => img.remove()); // the plain box stays
-  try {
-    img.src = api.seriesPosterUrl(slug);
+  img.addEventListener("error", () => {
+    img.remove(); // the plain box stays
+    forgetPoster(slug);
+  });
+  void posterSrc(slug).then((src) => {
+    if (!src) return;
+    img.src = src;
     box.appendChild(img);
-  } catch {
-    /* no server configured */
-  }
+  });
   return box;
 }
 
