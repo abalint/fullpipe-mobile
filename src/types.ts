@@ -333,14 +333,17 @@ export interface MangaLibraryVolume {
 
 export interface MangaLibrarySeries {
   name: string;
-  slug: string;
+  slug: string; // the one it was ingested under, else from the folder's name
+  ingested: boolean;
   remote_dir: string;
+  /** Empty when the ingested volumes were put together from a folder of
+      chapters: its own numbers are not volumes. */
   volumes: MangaLibraryVolume[];
 }
 
 export interface MangaLibrary {
   root: string;
-  at: number;
+  scanning: boolean; // the server is still walking the folders
   series: MangaLibrarySeries[];
 }
 

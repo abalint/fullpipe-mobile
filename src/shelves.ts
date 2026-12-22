@@ -1,4 +1,4 @@
-// The Series page's shelves: which one a show sits on, and in what order.
+// The Series and Read pages' shelves: which one a show (or manga) sits on, and in what order.
 // Pure — the page (views/series.ts) hands in what the phone knows.
 //
 //   onphone    at least one episode downloaded (or on its way) — always first
@@ -46,7 +46,7 @@ export function lastPlayedBySeries(jobs: Job[], log: ViewSegment[]): Map<string,
   const days = new Map<string, { slug: string; secs: number; start: string }>();
   for (const s of log) {
     const slug = seriesOf.get(s.episode_id);
-    if (!slug || s.kind !== "watch" || (s.source && s.source !== "app")) continue;
+    if (!slug || (s.kind !== "watch" && s.kind !== "read") || (s.source && s.source !== "app")) continue;
     const key = `${slug} ${s.day}`;
     const d = days.get(key) ?? { slug, secs: 0, start: "" };
     d.secs += s.secs;

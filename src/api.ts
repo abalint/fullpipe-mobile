@@ -273,6 +273,8 @@ export const api = {
   getMangaVoice: (id: string) => request<MangaVoiceIndex>(`/manga/${encodeURIComponent(id)}/voice`),
   mangaVoiceClipUrl: (id: string, file: string) =>
     withToken(`${base()}/manga/${encodeURIComponent(id)}/voice/${encodeURIComponent(file)}`),
+  // a manga's cover, ingested or only in the library (pulled to a file by posters.ts)
+  mangaCoverUrl: (slug: string) => withToken(`${base()}/manga/cover/${encodeURIComponent(slug)}`),
   // the PC's manga library (series → volumes, with queue state) and the
   // picker's "queue these volumes" — the server scans the folder over ssh
   getMangaLibrary: (refresh = false) =>

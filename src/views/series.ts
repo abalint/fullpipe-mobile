@@ -22,7 +22,7 @@ const KIND_KEY = "fp.seriespage.kind";
 const SORT_KEY = "fp.seriespage.sort";
 /** A shelf shows this many until "show all": the library is heading for
     hundreds of shows, and the shelf below should stay in reach. */
-const SHELF_CAP = 12;
+export const SHELF_CAP = 12;
 
 const SHELVES: { shelf: Shelf; title: string; folded: boolean }[] = [
   { shelf: "onphone", title: "On phone", folded: false },
@@ -37,7 +37,7 @@ const SHELVES: { shelf: Shelf; title: string; folded: boolean }[] = [
 let search = "";
 let scrollTop = 0;
 
-function el(tag: string, cls?: string, text?: string): HTMLElement {
+export function el(tag: string, cls?: string, text?: string): HTMLElement {
   const n = document.createElement(tag);
   if (cls) n.className = cls;
   if (text !== undefined) n.textContent = text;
@@ -52,7 +52,7 @@ export function seriesJobs(jobs: Job[]): Job[] {
 }
 
 const LIBRARY_KEY = "fp.seriespage.library";
-const RESCAN_MS = 10_000;
+export const RESCAN_MS = 10_000;
 
 function cachedLibrary(): LibraryItem[] {
   try {
@@ -75,7 +75,7 @@ function libraryRow(i: LibraryItem): HTMLElement {
 
 /** Show the cached job list at once, then the server's. `paint` runs for
     each; offline it is told so and only gets the cached one. */
-function loadJobs(root: HTMLElement, status: HTMLElement, paint: (jobs: Job[], offline: boolean) => void) {
+export function loadJobs(root: HTMLElement, status: HTMLElement, paint: (jobs: Job[], offline: boolean) => void) {
   let shown = false;
   return async (): Promise<void> => {
     const snap = getCachedJobs();
@@ -97,8 +97,8 @@ function loadJobs(root: HTMLElement, status: HTMLElement, paint: (jobs: Job[], o
   };
 }
 
-function poster(slug: string): HTMLElement {
-  const box = el("div", "sp-poster");
+export function poster(slug: string): HTMLElement {
+  const box = el("div", slug.startsWith("manga:") ? "sp-poster tall" : "sp-poster");
   const img = el("img") as HTMLImageElement;
   img.decoding = "async";
   img.alt = "";
@@ -114,6 +114,18 @@ function poster(slug: string): HTMLElement {
   return box;
 }
 
+export function optionMenu<T extends string>(options: [T, string][], value: T, onPick: (v: T) => void): HTMLElement {
+  const menu = el("select", "small sort") as HTMLSelectElement;
+  for (const [v, label] of options) {
+    const o = el("option", "", label) as HTMLOptionElement;
+    o.value = v;
+    menu.appendChild(o);
+  }
+  menu.value = value;
+  menu.addEventListener("change", () => onPick(menu.value as T));
+  return menu;
+}
+
 const showHref = (slug: string) => `#/series/${encodeURIComponent(slug)}`;
 
 /** What is known about a show before opening it: how far in, how many
@@ -123,7 +135,7 @@ function facts(e: ShelfEntry): string {
   const secs = episodeSecs(e.group);
   const comp = comprehension(e.group);
   return [
-    e.watched && e.watched < n ? `${e.watched}/${n} watched` : `${n} ep${n === 1 ? "" : "s"}`,
+    e.shelf === "started" || (e.watched && e.watched < n) ? `${e.watched}/${n} watched` : `${n} ep${n === 1 ? "" : "s"}`,
     secs != null ? fmtDur(secs) : "",
     comp != null ? `${Math.round(comp * 100)}%` : "",
   ].filter(Boolean).join(" · ");
@@ -188,21 +200,11 @@ export function seriesListView(): HTMLElement {
   let sort = (localStorage.getItem(SORT_KEY) ?? "newest") as ReadySort;
   if (!READY_SORTS.some(([v]) => v === sort)) sort = "newest";
 
-  const sortMenu = (): HTMLElement => {
-    const menu = el("select", "small sort") as HTMLSelectElement;
-    for (const [value, label] of READY_SORTS) {
-      const o = el("option", "", label) as HTMLOptionElement;
-      o.value = value;
-      menu.appendChild(o);
-    }
-    menu.value = sort;
-    menu.addEventListener("change", () => {
-      sort = menu.value as ReadySort;
-      localStorage.setItem(SORT_KEY, sort);
-      render();
-    });
-    return menu;
-  };
+  const sortMenu = () => optionMenu(READY_SORTS, sort, (v) => {
+    sort = v;
+    localStorage.setItem(SORT_KEY, sort);
+    render();
+  });
 
   const showAll = (key: string, n: number): HTMLElement => {
     const more = el("button", "small sp-more", `show all ${n}`) as HTMLButtonElement;

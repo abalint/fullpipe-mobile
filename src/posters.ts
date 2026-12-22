@@ -1,4 +1,5 @@
-// The Series page's pictures (GET /series/<slug>/poster), kept on the phone:
+// The Series page's pictures (GET /series/<slug>/poster) and the Read page's
+// covers (GET /manga/cover/<slug>, asked for as "manga:<slug>"), kept on the phone:
 // each is downloaded once into app storage and read from there ever after,
 // offline included. They have to be files: the app's pages are https and the
 // server is plain http, and the phone's webview drops an http <img> without
@@ -12,6 +13,10 @@ import { api } from "./api";
 const key = (slug: string) => `fp.poster.${slug}`;
 const AT_ONCE = 2; // the server cuts new pictures one at a time
 
+function urlOf(slug: string): string {
+  return slug.startsWith("manga:") ? api.mangaCoverUrl(slug.slice(6)) : api.seriesPosterUrl(slug);
+}
+
 const coming = new Map<string, Promise<string>>(); // slug → its path, once here
 const waiting: (() => void)[] = [];
 let running = 0;
@@ -23,9 +28,9 @@ async function fetchPoster(slug: string): Promise<string> {
     // the native download does not make the folder, `recursive` or not
     await Filesystem.mkdir({ path: "posters", directory: Directory.Data, recursive: true })
       .catch(() => {}); // already there
-    const path = `posters/${slug}.jpg`;
+    const path = `posters/${slug.replace(":", "_")}.jpg`;
     await Filesystem.downloadFile({
-      url: api.seriesPosterUrl(slug), path, directory: Directory.Data, recursive: true,
+      url: urlOf(slug), path, directory: Directory.Data, recursive: true,
     });
     localStorage.setItem(key(slug), path);
     return path;
@@ -40,7 +45,7 @@ async function fetchPoster(slug: string): Promise<string> {
     there is none. Null when it cannot be had right now. */
 export async function posterSrc(slug: string): Promise<string | null> {
   try {
-    if (!Capacitor.isNativePlatform()) return api.seriesPosterUrl(slug); // dev build in a browser
+    if (!Capacitor.isNativePlatform()) return urlOf(slug); // dev build in a browser
     let path = localStorage.getItem(key(slug));
     if (!path) {
       let p = coming.get(slug);

@@ -7,7 +7,7 @@ import { dropOldPaintCaches, refreshWords } from "./words";
 import "./style.css";
 import { queueView } from "./views/queue";
 import { passiveView } from "./views/passive";
-import { pagesView } from "./views/pages";
+import { mangaListView, mangaShowView } from "./views/pages";
 import { frontView } from "./views/front";
 import { gamesView } from "./views/games";
 import { mangaReaderView } from "./views/manga-reader";
@@ -90,7 +90,7 @@ function route(): void {
   else if (view === "manga" && arg) node = mangaReaderView(arg);
   else if (view === "series") node = arg ? seriesShowView(arg) : seriesListView();
   else if (view === "games") node = gamesView();
-  else if (view === "pages") node = pagesView();
+  else if (view === "pages") node = arg ? mangaShowView(arg) : mangaListView();
   else if (view === "front") node = frontView(arg || undefined);
   else if (view === "listen") node = passiveView();
   else if (view === "progress") node = statsView();
