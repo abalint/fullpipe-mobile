@@ -83,18 +83,7 @@ import {
   voiceClipSrc,
 } from "../manga";
 import type { ReadingMode } from "../manga";
-import {
-  applyPaintKnown,
-  fetchPaint,
-  getCachedPaint,
-  grammarListsFor,
-  listsFor,
-  lookupListOf,
-  NO_LISTS,
-  phraseListsFor,
-  sameLists,
-} from "../paint";
-import type { ListSnapshot, PaintLists } from "../paint";
+import { onWords, refreshWords } from "../words";
 import { NO_LOOKUP } from "../prep-render";
 import {
   getOutbox,
@@ -223,11 +212,10 @@ export function mangaReaderView(episodeId: string): HTMLElement {
   // --- state ---------------------------------------------------------------------
   let doc: MangaDoc | null = null;
   let sentences: TranscriptSentence[] = [];
-  let lists: PaintLists = NO_LISTS;
   // the transcript's ranked candidates — the volume's high-value words
   // (pink at focus and above), like the player's
   let highValue = new Set<string>();
-  let snapshot: ListSnapshot & Pick<TranscriptDoc, "grammar_points"> = {};
+  let snapshot: Pick<TranscriptDoc, "grammar_points"> = {};
   let defs: Definitions = {};
   // the voice track (one clip per bubble, pulled with / after the volume):
   // sentence idx → clip, so a tapped word or a long-pressed bubble finds its line
@@ -316,19 +304,13 @@ export function mangaReaderView(episodeId: string): HTMLElement {
     episodeId,
     defs: () => defs,
     voiceFor,
-    interest: () => lists.interest,
-    // the grammar layer's gloss + tier come from the transcript; the
-    // grammar / phrase axes (known · think-you-know · ★) from the live paint
+    // the grammar layer's gloss + tier come from the transcript
     grammarPoints: () => snapshot.grammar_points ?? {},
-    grammar: () => grammarListsFor(getCachedPaint(episodeId)),
-    phrases: () => phraseListsFor(getCachedPaint(episodeId)),
     onMarkChanged: () => {
       paintTaps();
       scheduleTapSync(episodeId);
       syncState();
     },
-    listOf: (lemma, ti, sentence) =>
-      lookupListOf(lemma, lists, !!(ti != null && sentence?.tokens?.[ti]?.k)),
     onLookup: () => scheduleTapSync(episodeId),
     mode: () => "manga",
     extraClass: "fixed mg-pop",
@@ -337,44 +319,30 @@ export function mangaReaderView(episodeId: string): HTMLElement {
 
   // --- paint -----------------------------------------------------------------------
   /** Repaint every span on the mounted pages in place (highlight.ts — the
-      player's pass): the global lists are recomputed, each word's paint
+      player's pass): each word's list is looked up, its paint
       re-derived from its sentence (phrase span › grammar unit › the word),
       the tap marks layered on top. `root` narrows it to one page's overlay
       (a page being laid before its box joins the column). */
   const paintTaps = (root: ParentNode = column) => {
-    const paint = getCachedPaint(episodeId);
-    lists = listsFor(paint, snapshot);
     paintWordSpans(root, (w) => sentences[Number(w.dataset.si)], {
       episodeId,
       tier: getMangaTier(),
-      lists,
-      phraseLists: phraseListsFor(paint),
-      grammarLists: grammarListsFor(paint),
       highValue,
       submitted: getSubmitted(episodeId),
     });
   };
 
-  const livePaint = () =>
-    fetchPaint(episodeId).then((fresh) => {
-      if (!fresh || !root.isConnected) return;
-      const moved = applyPaintKnown(sentences, fresh);
-      const next = listsFor(fresh, snapshot);
-      const same = sameLists(next, lists);
-      lists = next;
-      if (moved || !same) renderOverlay();
-    });
+  onWords(root, () => paintTaps());
 
   const syncState = () => {
     const n = pendingTapCount(episodeId);
     const queued = getOutbox().some((a) => a.kind === "taps" && a.batch.episode_id === episodeId);
     syncEl.textContent = n ? `⇪${n}` : queued ? "⇪" : "";
   };
-  onTapSync((ep, result) => {
+  onTapSync((ep) => {
     if (ep !== episodeId || !root.isConnected) return;
     paintTaps();
     syncState();
-    if (result?.sent) void livePaint();
   });
 
   const syncDone = () => {
@@ -1099,10 +1067,7 @@ export function mangaReaderView(episodeId: string): HTMLElement {
       doc = await loadLocalManga(episodeId);
       const transcript = await loadLocalMangaTranscript(episodeId);
       sentences = transcript?.sentences ?? [];
-      const paint = getCachedPaint(episodeId);
-      applyPaintKnown(sentences, paint);
       snapshot = transcript ?? {};
-      lists = listsFor(paint, snapshot);
       highValue = new Set(transcript?.candidates ?? []);
       defs = (await loadLocalMangaDefinitions(episodeId)) ?? {};
       if (!doc || !doc.pages.length) throw new Error("volume bundle incomplete — re-download");
@@ -1123,7 +1088,7 @@ export function mangaReaderView(episodeId: string): HTMLElement {
       syncState();
       syncDone();
       if (pendingTapCount(episodeId)) scheduleTapSync(episodeId);
-      void livePaint();
+      void refreshWords();
       applyVoice(await loadLocalMangaVoice(episodeId));
       void downloadMangaVoice(episodeId, (done, total) => {
         if (root.isConnected && done < total) status.textContent = `voice ${done}/${total}`;
@@ -1139,10 +1104,7 @@ export function mangaReaderView(episodeId: string): HTMLElement {
           if (!fresh || !root.isConnected) return;
           doc = (await loadLocalManga(episodeId)) ?? doc; // bubbles rebuilt by the AI read
           sentences = fresh.sentences;
-          const st = getCachedPaint(episodeId);
-          applyPaintKnown(sentences, st);
           snapshot = fresh;
-          lists = listsFor(st, snapshot);
           highValue = new Set(fresh.candidates ?? []);
           defs = (await loadLocalMangaDefinitions(episodeId)) ?? defs;
           if (doc) slider.max = String(doc.page_count - 1);

@@ -16,7 +16,7 @@ beforeEach(() => {
   document.body.textContent = "";
   saveSettings({ serverUrl: "http://pc.test" } as never);
   vi.spyOn(api, "listChats").mockResolvedValue({ conversations: [] });
-  vi.spyOn(api, "getPaint").mockRejectedValue(new ApiError("offline"));
+  vi.spyOn(api, "getWords").mockRejectedValue(new ApiError("offline"));
 });
 
 afterEach(() => {

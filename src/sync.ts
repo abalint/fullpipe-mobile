@@ -7,6 +7,7 @@
 import { api, ApiError } from "./api";
 import { getOutbox, removeFromOutbox, undoTombstone } from "./store";
 import type { OutboxAction } from "./types";
+import { refreshWords } from "./words";
 
 let flushing = false;
 
@@ -99,6 +100,7 @@ async function oneAtATime<T>(fn: () => Promise<T>): Promise<T> {
 async function flushNow(): Promise<FlushResult> {
   let sent = 0;
   let dropped = 0;
+  let marks = false;
   let error: string | undefined;
   const actions = getOutbox();
   for (let i = 0; i < actions.length; i++) {
@@ -130,6 +132,7 @@ async function flushNow(): Promise<FlushResult> {
     try {
       await send(action);
       removeFromOutbox(action.id);
+      if (action.kind === "taps") marks = true;
       sent++;
     } catch (e) {
       if (isPermanentRejection(e)) {
@@ -141,6 +144,7 @@ async function flushNow(): Promise<FlushResult> {
       break; // server unreachable or rejecting — stop, retry later
     }
   }
+  if (marks) void refreshWords(); // the ledger has them now
   return { sent, dropped, remaining: getOutbox().length, error };
 }
 

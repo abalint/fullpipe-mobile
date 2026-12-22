@@ -13,14 +13,11 @@ import type { GlossPopup } from "./gloss-popup";
 import { getSubTier, paintWordSpans } from "./highlight";
 import { onTapSync, scheduleTapSync, syncTapsNow } from "./livesync";
 import { ReadRecorder } from "./manga";
-import {
-  applyPaintKnown, fetchPaint, getCachedPaint, grammarListsFor, listsFor, lookupListOf, NO_LISTS, phraseListsFor,
-} from "./paint";
-import type { ListSnapshot, PaintLists } from "./paint";
 import { NO_LOOKUP } from "./prep-render";
 import { getSubmitted, pendingTapCount } from "./store";
 import { flushOutbox } from "./sync";
 import type { Definitions, TranscriptDoc } from "./types";
+import { onWords, refreshWords } from "./words";
 
 interface Host {
   ready(): void;
@@ -34,9 +31,8 @@ export type GameText =
 
 interface Day extends GameDay {
   title: string;
-  snapshot: ListSnapshot & Pick<TranscriptDoc, "grammar_points" | "candidates">;
+  snapshot: Pick<TranscriptDoc, "grammar_points" | "candidates">;
   defs: Definitions;
-  lists: PaintLists;
   popup: GlossPopup;
 }
 
@@ -94,22 +90,16 @@ export async function startGameLayer(root: HTMLElement, host: Host) {
     days.clear();
     for (const l of loaded) {
       if (!l) continue;
-      applyPaintKnown(l.tr.sentences, getCachedPaint(l.ep));
       const day: Day = {
         ep: l.ep, doc: l.doc, sentences: l.tr.sentences, title: l.title, snapshot: l.tr, defs: l.defs,
-        lists: NO_LISTS,
         popup: createGlossPopup({
           episodeId: l.ep,
           defs: () => day.defs,
-          interest: () => day.lists.interest,
           grammarPoints: () => day.snapshot.grammar_points ?? {},
-          grammar: () => grammarListsFor(getCachedPaint(l.ep)),
-          phrases: () => phraseListsFor(getCachedPaint(l.ep)),
           onMarkChanged: () => {
             paint();
             scheduleTapSync(l.ep);
           },
-          listOf: (lemma, ti, s) => lookupListOf(lemma, day.lists, !!(ti != null && s?.tokens?.[ti]?.k)),
           onLookup: () => scheduleTapSync(l.ep),
           mode: () => "game",
           extraClass: "fixed game-pop",
@@ -155,12 +145,9 @@ export async function startGameLayer(root: HTMLElement, host: Host) {
     const seen = new Set(words.map((w) => w.ep));
     for (const ep of seen) {
       const d = days.get(ep)!;
-      const st = getCachedPaint(ep);
-      d.lists = listsFor(st, d.snapshot);
       const scope = { querySelectorAll: () => layer.querySelectorAll(`.w[data-ep="${ep}"]`) } as unknown as ParentNode;
       paintWordSpans(scope, (w) => d.sentences[Number(w.dataset.si)], {
-        episodeId: ep, tier: getSubTier(), lists: d.lists,
-        phraseLists: phraseListsFor(st), grammarLists: grammarListsFor(st),
+        episodeId: ep, tier: getSubTier(),
         highValue: new Set(d.snapshot.candidates ?? []), submitted: getSubmitted(ep),
       });
     }
@@ -196,7 +183,7 @@ export async function startGameLayer(root: HTMLElement, host: Host) {
           episodeId: p.ep, title: day.title, pageSecs: day.doc.page_secs, pageCount: day.doc.page_count, kind: "game",
         }),
       };
-      void live(p.ep);
+      void refreshWords();
     }
     const sents = day.doc.pages[p.page].sents;
     // only the lines that have appeared count; the last one completes the page
@@ -207,17 +194,9 @@ export async function startGameLayer(root: HTMLElement, host: Host) {
     recorder.rec.show(p.page, whole ? end : day.sentences[p.si].start);
   }
 
-  async function live(ep: string): Promise<void> {
-    const fresh = await fetchPaint(ep).catch(() => null);
-    const d = days.get(ep);
-    if (!fresh || !d) return;
-    applyPaintKnown(d.sentences, fresh);
-    paint();
-  }
-  onTapSync((ep, result) => {
-    paint();
-    if (result?.sent) void live(ep);
-  });
+  onTapSync(() => paint());
+  onWords(root, paint);
+  void refreshWords();
 
   const api = {
     /** The engine: what is on screen now. */
@@ -257,6 +236,7 @@ export async function startGameLayer(root: HTMLElement, host: Host) {
     resume(): void {
       away = false;
       paint(); // marks made in the app meanwhile
+      void refreshWords();
       clock();
     },
     /** Opened again from the app: it may have pulled newer scripts. */

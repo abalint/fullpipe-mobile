@@ -4,8 +4,7 @@
 
 import { beforeEach, describe, expect, it } from "vitest";
 import { createGlossPopup } from "./gloss-popup";
-import { phraseListsFor } from "./paint";
-import { getLookups, getTaps, phraseTapKey } from "./store";
+import { cycleTap, getLookups, getTaps, phraseTapKey } from "./store";
 import type { Definitions, Token } from "./types";
 
 beforeEach(() => localStorage.clear());
@@ -26,13 +25,13 @@ const defs: Definitions = {
   "血が騒ぐ": [{ k: ["血が騒ぐ"], r: ["ちがさわぐ"], s: [{ pos: ["expression"], g: ["to get excited"] }] }],
 };
 
-function popup(interest = new Set<string>()) {
-  return createGlossPopup({
-    episodeId: "ep1",
-    defs: () => defs,
-    phrases: () => ({ ...phraseListsFor(null), interest }),
-  });
+function popup() {
+  return createGlossPopup({ episodeId: "ep1", defs: () => defs });
 }
+const table = (over: object) => {
+  localStorage.setItem("fp.words", JSON.stringify({ rev: 1, words: {}, phrases: {}, grammar: {}, ...over }));
+  localStorage.setItem("fp.words.at", String(Math.random()));
+};
 
 describe("gloss popup phrase layer", () => {
   it("a tap inside the span shows the phrase above the word, each with its own mark", () => {
@@ -95,8 +94,7 @@ describe("gloss popup phrase layer", () => {
       "歩き始め": [{ k: ["歩き始め"], r: ["あるきはじめ"], s: [{ pos: ["noun"], g: ["starting to walk"] }] }],
       "歩き始める": [{ k: ["歩き始める"], r: ["あるきはじめる"], s: [{ pos: ["verb"], g: ["to begin to walk"] }] }],
     };
-    const pop = createGlossPopup({ episodeId: "ep1", defs: () => d,
-      phrases: () => phraseListsFor(null) });
+    const pop = createGlossPopup({ episodeId: "ep1", defs: () => d });
     pop.show("桃山", 1, { tokens: toks });
     let layers = [...pop.el.querySelectorAll<HTMLElement>(".gp-phrase")].map((e) => e.dataset.phrase);
     expect(layers).toEqual(["安土桃山時代"]);
@@ -137,10 +135,26 @@ describe("gloss popup phrase layer", () => {
   });
 
   it("a standing ★ on the phrase reads as interest until the phone marks it", () => {
-    const pop = popup(new Set(["血が騒ぐ"]));
+    table({ words: { 血: "known", 騒ぐ: "known" }, phrases: { 血が騒ぐ: "interest" } });
+    const pop = popup();
     pop.show("騒ぐ", 6, sentence);
     expect(pop.el.querySelector(".gp-phrase .gp-mark")!.textContent).toBe("interest ★");
     expect(pop.el.querySelector(".gp-word .gp-mark")!.textContent).toBe("mark");
+  });
+});
+
+describe("a word marked in two episodes", () => {
+  it("shows where it is now, and the next tap goes on from what the button says", () => {
+    cycleTap("ep1", "血"); // ✓ here…
+    cycleTap("ep2", "血");
+    cycleTap("ep2", "血");
+    cycleTap("ep2", "血"); // …and ✗ since, over there
+    const pop = popup();
+    pop.show("血", 4, sentence);
+    const btn = pop.el.querySelector(".gp-word .gp-mark") as HTMLButtonElement;
+    expect(btn.textContent).toBe("mark");
+    btn.click();
+    expect(btn.textContent).toBe("known ✓");
   });
 });
 
@@ -151,8 +165,8 @@ describe("lookups", () => {
     const pop = createGlossPopup({
       episodeId: "ep1",
       defs: () => ({}),
-      listOf: (lemma) => (lemma === "犬" ? "confirm" : "none"),
     });
+    table({ words: { 犬: "confirm" } });
     pop.show("犬");
     pop.show("犬");
     pop.show("猫");

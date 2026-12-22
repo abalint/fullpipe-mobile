@@ -19,17 +19,10 @@
 // over art) — style.css carries both.
 
 import type { KeywordInfo } from "./gloss-popup";
-import {
-  grammarAt,
-  grammarClass,
-  listClass,
-  paintsInterest,
-  phraseClass,
-  phraseToPaint,
-} from "./paint";
-import type { GrammarLists, PaintLists, PhraseLists } from "./paint";
-import { getTaps, grammarTapKey, phraseTapKey } from "./store";
-import type { SentenceGrammar, SentencePhrase, TapMark, Token } from "./types";
+import { grammarAt, grammarList, phraseList, phraseToPaint } from "./paint";
+import { getSubmitted, getTaps, grammarTapKey, phraseTapKey } from "./store";
+import type { SentenceGrammar, SentencePhrase, TapMark, Token, WordList } from "./types";
+import { listOf, listOfToken, standingMark } from "./words";
 
 /** Highlight intensity: nothing · the global lists + high-value + the i+1
     target · + every unknown word. A global viewing pref like the cc mode. */
@@ -62,32 +55,32 @@ export interface PaintLine {
   text?: string;
 }
 
-/** The one unknown content word on a line, when there is exactly one — the
-    i+1 target. */
+/** The one content word on a line you don't know yet, when there is exactly
+    one — the i+1 target. */
 export function soleUnknown(c: PaintLine): string | null {
   const unk = new Set(
-    (c.tokens ?? []).filter((t) => t.c && !t.k && t.l).map((t) => t.l as string),
+    (c.tokens ?? []).filter((t) => t.c && t.l && listOfToken(t) !== "known").map((t) => t.l as string),
   );
   return unk.size === 1 ? unk.values().next().value! : null;
 }
 
-/** Is this line an i+1 moment? Trust the coverage classification when the
-    line carries one; otherwise fall back to "exactly one unknown content
-    word" (which then also counts reinforcement lines — acceptable for old
-    sidecars). */
+/** Is this line an i+1 moment, as of now? One word on it is not known —
+    coverage's saved classification only says that word is already on a
+    young card (reinforcement). */
 export function isIplus1(c: PaintLine): boolean {
-  if (c.cls) return c.cls === "i_plus_1";
-  return soleUnknown(c) != null;
+  return c.cls !== "reinforcement" && soleUnknown(c) != null;
 }
 
-/** Word-level highlight class for a token at a tier, or null.
-    Priority: the global lists first — think-you-know (blue) > high interest
-    (purple) > should-know (green) — they are facts about the user, not this
-    episode, and paint at every tier but off. Then the episode's own:
-    curated keyword (pink, dotted) > i+1 target (orange underline — targets
-    are usually candidates too, and the i+1 emphasis must win) > high-value
-    candidate (pink) > unknown (orange, learn tier only). A reinforcement
-    target (still on a young card) is just an unknown here. */
+const LIST_HL: Record<WordList, string | null> = {
+  known: null, confirm: "hl-know", interest: "hl-int", should_know: "hl-sk", unknown: null,
+};
+
+/** Word-level highlight class for a token at a tier, or null. The list the
+    word is on decides (words.ts). Only a word on none of them — unknown —
+    takes the episode's own hues: curated keyword (pink, dotted) > i+1 target
+    (orange underline) > high-value candidate (pink) > unknown (orange, learn
+    tier only). A reinforcement target (still on a young card) is just an
+    unknown here. */
 export function tokenHighlight(
   t: Token,
   tier: SubTier,
@@ -95,27 +88,24 @@ export function tokenHighlight(
   highValue: Set<string>,
   target: string | null,
   cls?: string,
-  lists?: PaintLists,
 ): string | null {
   if (tier === "off" || !t.c || !t.l) return null;
-  const global = lists ? listClass(t.l, lists) : null;
-  if (global) return global;
+  const list = listOfToken(t);
+  if (list !== "unknown") return LIST_HL[list];
   if (keywords.has(t.l)) return "kw";
   if (t.l === target && cls !== "reinforcement") return "hl-target";
   if (highValue.has(t.l)) return "hl-hv";
-  if (tier === "learn" && !t.k) return "hl-unk";
-  return null;
+  return tier === "learn" ? "hl-unk" : null;
 }
 
 /** Every class the painter may set — cleared before each repaint. */
 export const HL_CLASSES = ["hl-know", "hl-int", "hl-sk", "kw", "hl-hv", "hl-target", "hl-unk", "gr"];
 export const TAP_CLASSES = ["tap-k", "tap-h", "tap-u", "tap-committed"];
 
-// a phrase / grammar unit paints like ONE word in the unit's state (user
-// rule, 2026-09-05: no separate underline) — its tokens take the word hues
-const PHRASE_HL: Record<string, string | null> = {
-  "ph-known": null, "ph-know": "hl-know", "ph-int": "hl-int", "ph-unk": "hl-unk",
-};
+// a phrase / grammar unit paints like ONE word on the unit's list (user rule,
+// 2026-09-05: no separate underline) — its tokens take the word hues
+const unitHighlight = (list: WordList, tier: SubTier): string | null =>
+  list === "unknown" ? (tier === "learn" ? "hl-unk" : null) : LIST_HL[list];
 
 const NO_KEYWORDS: Map<string, KeywordInfo> = new Map();
 const NO_HIGH_VALUE: Set<string> = new Set();
@@ -124,9 +114,6 @@ const NO_HIGH_VALUE: Set<string> = new Set();
 export interface PaintContext {
   episodeId: string;
   tier: SubTier;
-  lists: PaintLists;
-  phraseLists: PhraseLists;
-  grammarLists: GrammarLists;
   /** Curated keywords (the prep doc's glossed rows) — pink, dotted. */
   keywords?: Map<string, KeywordInfo>;
   /** The transcript's ranked candidates — pink at focus and above. */
@@ -153,7 +140,9 @@ export function paintWordSpan(
   const { tier, taps } = ctx;
   const t = ti != null ? line?.tokens?.[ti] : undefined;
   w.classList.remove(...HL_CLASSES);
-  const marks = (mark: TapMark | undefined, key: string, star: boolean) => {
+  // this episode's own mark, while it still says where the item is
+  const marks = (key: string, list: WordList, star: boolean) => {
+    const mark = standingMark(taps[key], list);
     w.classList.toggle("tap-k", mark === "k");
     w.classList.toggle("tap-h", star);
     w.classList.toggle("tap-u", mark === "u");
@@ -165,14 +154,14 @@ export function paintWordSpan(
   // the phrase span this token sits in (GRAMMAR.md) is one unit: every
   // token of it paints as if it were that one word, in the PHRASE's state
   const p = ti != null && tier !== "off"
-    ? phraseToPaint(line?.phrases, line?.tokens, ti, ctx.episodeId, ctx.phraseLists)
+    ? phraseToPaint(line?.phrases, line?.tokens, ti, taps)
     : undefined;
   if (p) {
     const key = phraseTapKey(p.canonical);
-    const pmark = taps[key];
-    const hl = PHRASE_HL[phraseClass(p, pmark, ctx.phraseLists)];
-    if (hl && (hl !== "hl-unk" || tier === "learn")) w.classList.add(hl);
-    marks(pmark, key, pmark === "h");
+    const list = phraseList(p);
+    const hl = unitHighlight(list, tier);
+    if (hl) w.classList.add(hl);
+    marks(key, list, list === "interest" && taps[key] === "h");
     w.dataset.phrase = p.canonical;
     delete w.dataset.grammar;
     return;
@@ -185,10 +174,10 @@ export function paintWordSpan(
   const g = ti != null && tier !== "off" ? grammarAt(line?.grammar, ti)[0] : undefined;
   if (g) {
     const key = grammarTapKey(g.pattern);
-    const gmark = taps[key];
-    const hl = PHRASE_HL[grammarClass(g, gmark, ctx.grammarLists)];
-    if (hl && (hl !== "hl-unk" || tier === "learn")) w.classList.add(hl, "gr");
-    marks(gmark, key, gmark === "h");
+    const list = grammarList(g);
+    const hl = unitHighlight(list, tier);
+    if (hl) w.classList.add(hl, "gr");
+    marks(key, list, list === "interest" && taps[key] === "h");
     w.dataset.grammar = g.pattern;
     return;
   }
@@ -197,12 +186,12 @@ export function paintWordSpan(
     const target = line ? soleUnknown(line) : null;
     const hl = tokenHighlight(
       t, tier, ctx.keywords ?? NO_KEYWORDS, ctx.highValue ?? NO_HIGH_VALUE,
-      target, line?.cls, ctx.lists,
+      target, line?.cls,
     );
     if (hl) w.classList.add(hl);
   }
-  const mark = taps[lemma];
-  marks(mark, lemma, paintsInterest(mark, lemma, ctx.lists.interest));
+  const list = t ? listOfToken(t) : listOf(lemma);
+  marks(lemma, list, list === "interest");
 }
 
 /** Repaint every word span under `root` whose data attributes say which
@@ -218,5 +207,25 @@ export function paintWordSpans(
   root.querySelectorAll<HTMLElement>(".w[data-lemma]").forEach((w) => {
     const ti = w.dataset.ti != null ? Number(w.dataset.ti) : undefined;
     paintWordSpan(w, lineOf(w), Number.isFinite(ti) ? ti : undefined, full);
+  });
+}
+
+/** Repaint running text (news, chat): the word's list and this episode's
+    marks, no tiers and nothing episode-local. */
+export function paintReading(root: ParentNode, episodeId: string): void {
+  const taps = getTaps(episodeId);
+  const submitted = getSubmitted(episodeId);
+  root.querySelectorAll<HTMLElement>(".w[data-lemma]").forEach((w) => {
+    const lemma = w.dataset.lemma!;
+    const list = listOf(lemma, w.dataset.k != null);
+    const mark = standingMark(taps[lemma], list);
+    w.classList.toggle("unk", w.dataset.c != null && list !== "known");
+    w.classList.toggle("hl-know", list === "confirm");
+    w.classList.toggle("hl-int", list === "interest");
+    w.classList.toggle("hl-sk", list === "should_know");
+    w.classList.toggle("tap-k", mark === "k");
+    w.classList.toggle("tap-h", list === "interest");
+    w.classList.toggle("tap-u", mark === "u");
+    w.classList.toggle("tap-committed", mark !== undefined && submitted[lemma] === mark);
   });
 }

@@ -63,10 +63,6 @@ vi.mock("../manga", async (importOriginal) => {
     refreshMangaSidecars: async () => null,
   };
 });
-vi.mock("../paint", async (importOriginal) => {
-  const real = await importOriginal<typeof import("../paint")>();
-  return { ...real, fetchPaint: async () => null };
-});
 
 import { mangaReaderView } from "./manga-reader";
 import { getTaps, getViewLog } from "../store";

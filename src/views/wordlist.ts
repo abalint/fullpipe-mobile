@@ -7,6 +7,7 @@
 
 import { api, ApiError } from "../api";
 import { reviewCard } from "./confirm";
+import { refreshWords } from "../words";
 import type { ListName, ListWord } from "../types";
 
 function el(tag: string, cls?: string, text?: string): HTMLElement {
@@ -36,11 +37,11 @@ const COPY: Record<ListName, { title: string; blurb: string; empty: string }> = 
 function wordCard(name: ListName, w: ListWord, onDone: () => void): HTMLElement {
   const actions = [
     { label: "✓ I know it", primary: true,
-      run: async () => { await api.markListWord(w.lemma, "k"); } },
+      run: async () => { await api.markListWord(w.lemma, "k"); void refreshWords(); } },
   ];
   if (name === "should_know")
     actions.push({ label: "★ Want to learn", primary: false,
-      run: async () => { await api.markListWord(w.lemma, "h"); } });
+      run: async () => { await api.markListWord(w.lemma, "h"); void refreshWords(); } });
   return reviewCard(w, actions, onDone);
 }
 

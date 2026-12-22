@@ -25,8 +25,7 @@ import { createGlossPopup } from "../gloss-popup";
 import type { KeywordInfo } from "../gloss-popup";
 import { scheduleTapSync, onTapSync } from "../livesync";
 import { getSubTier, paintWordSpans, soleUnknown, tokenHighlight } from "../highlight";
-import { listsFor, lookupListOf, NO_PHRASES } from "../paint";
-import type { PaintLists } from "../paint";
+import { listOf, onWords, refreshWords } from "../words";
 import { tokenSpan } from "../prep-render";
 import { newId, pushAction, recordViewSegment } from "../store";
 import {
@@ -122,7 +121,6 @@ export function clipsView(): HTMLElement {
 
   let cards: Card[] = [];
   let active = -1;
-  let lists: PaintLists = listsFor(null, {});
 
   const makeCard = (clip: Clip, feed: ClipFeed): Card => {
     const card = el("section", "clip-card");
@@ -160,7 +158,7 @@ export function clipsView(): HTMLElement {
     // which lines show: Settings → "Subtitles when a video opens"
     const shows = (c: Cue): boolean =>
       subMode === "on" ||
-      (subMode === "kw" && !!c.tokens?.some((t) => t.l && (t.l === clip.focus || lists.interest.has(t.l))));
+      (subMode === "kw" && !!c.tokens?.some((t) => t.l && (t.l === clip.focus || listOf(t.l) === "interest")));
     const cueAt = (t: number): number => {
       const i = cueIndexAt(cues, t);
       return i >= 0 && shows(cues[i]) ? i : -1;
@@ -196,17 +194,11 @@ export function clipsView(): HTMLElement {
       episodeId: clip.episode_id,
       defs: () => clip.defs,
       keywords: () => keywords,
-      interest: () => lists.interest,
       grammarPoints: () => clip.grammar_points ?? {},
-      grammar: () => NO_PHRASES,
-      phrases: () => NO_PHRASES,
       onMarkChanged: () => {
-        lists = listsFor(null, feed.lists);
         cards.forEach((c) => c.repaint());
         scheduleTapSync(clip.episode_id);
       },
-      listOf: (lemma, ti, sentence) =>
-        lookupListOf(lemma, lists, !!(ti != null && sentence?.tokens?.[ti]?.k)),
       onLookup: () => scheduleTapSync(clip.episode_id),
       mode: () => "on",
       extraClass: "fixed",
@@ -222,8 +214,7 @@ export function clipsView(): HTMLElement {
     const repaint = () => {
       const c = current >= 0 ? cues[current] : undefined;
       paintWordSpans(overlay, () => c, {
-        episodeId: clip.episode_id, tier: getSubTier(), lists,
-        phraseLists: NO_PHRASES, grammarLists: NO_PHRASES, keywords, highValue,
+        episodeId: clip.episode_id, tier: getSubTier(), keywords, highValue,
       });
     };
     const renderLine = (k: number): HTMLElement => {
@@ -235,7 +226,7 @@ export function clipsView(): HTMLElement {
         const n = tokenSpan(t, null, true);
         if (n instanceof HTMLElement) {
           n.dataset.ti = String(c.tokens!.indexOf(t));
-          const hl = tokenHighlight(t, tier, keywords, highValue, target, c.cls, lists);
+          const hl = tokenHighlight(t, tier, keywords, highValue, target, c.cls);
           if (hl) n.classList.add(hl);
         }
         line.appendChild(n);
@@ -507,7 +498,6 @@ export function clipsView(): HTMLElement {
       const bad = flaggedClips(); // a 👎 the server may not have heard yet
       const clips = feed.clips.filter((c) => !bad.has(c.id));
       const shown = feed;
-      lists = listsFor(null, feed.lists);
       if (!clips.length) {
         status.textContent =
           "No clips yet. They are cut from curated videos once you have watched the line they come from.";
@@ -563,6 +553,8 @@ export function clipsView(): HTMLElement {
   const onLeaveRoute = () => setTimeout(onAway, 0); // after the router swapped the outlet
   window.addEventListener("hashchange", onLeaveRoute);
   document.addEventListener("visibilitychange", onAway);
+  onWords(root, () => cards.forEach((c) => c.repaint()));
+  void refreshWords();
   onTapSync((ep) => {
     if (root.isConnected) cards.filter((c) => c.clip.episode_id === ep).forEach((c) => c.repaint());
   });

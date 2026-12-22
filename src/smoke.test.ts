@@ -262,6 +262,7 @@ describe("outbox", () => {
       `/watched/${ep}`,
       `/episodes/${ep}/rating`,
       "/jobs",
+      "/words", // marks went out: what list is everything on now?
     ]);
     expect(calls[1].body).toEqual({ cards: true });
     expect(calls[2].body.rating).toBe(4);

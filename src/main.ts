@@ -3,6 +3,7 @@
 // and manga routes carry an episode id, the front page an optional day,
 // the chat an optional conversation id.
 
+import { dropOldPaintCaches, refreshWords } from "./words";
 import "./style.css";
 import { queueView } from "./views/queue";
 import { passiveView } from "./views/passive";
@@ -127,8 +128,11 @@ const pullListenLog = () =>
 void pullListenLog();
 // …and where the background audio got to, so resume points follow it
 void pullSavedPositions();
+dropOldPaintCaches();
+void refreshWords();
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") return;
+  void refreshWords();
   void pullListenLog();
   void pullSavedPositions();
 });

@@ -32,7 +32,6 @@ import {
   tokenHighlight,
 } from "./views/player";
 import type { Cue, SubTier } from "./views/player";
-import type { PaintLists } from "./paint";
 import {
   cacheJobs,
   cachePrep,
@@ -51,6 +50,11 @@ beforeEach(() => {
   localStorage.clear();
   vi.unstubAllGlobals();
 });
+
+const wordTable = (over: object) => {
+  localStorage.setItem("fp.words", JSON.stringify({ rev: 1, words: {}, phrases: {}, grammar: {}, ...over }));
+  localStorage.setItem("fp.words.at", String(Math.random()));
+};
 
 describe("parseSrt", () => {
   it("parses cue numbers, comma timestamps, and multiline text", () => {
@@ -273,11 +277,15 @@ describe("keywordIndex / cueTriggered", () => {
     const kw = keywordIndex(PREP);
     const dog: Cue = { start: 0, end: 2, tokens: [{ s: "犬", l: "犬", c: true }] };
     const park: Cue = { start: 2, end: 4, tokens: [{ s: "公園", l: "公園", c: true }] };
-    expect(cueTriggered(park, kw, {})).toBe(true);
-    expect(cueTriggered(dog, kw, {})).toBe(false);
-    expect(cueTriggered(dog, kw, { 犬: "h" })).toBe(true);
-    expect(cueTriggered(dog, kw, { 犬: "k" })).toBe(false);
-    expect(cueTriggered({ start: 0, end: 2, text: "plain" }, kw, {})).toBe(false);
+    expect(cueTriggered(park, kw)).toBe(true);
+    expect(cueTriggered(dog, kw)).toBe(false);
+    cycleTap("other", "犬"); // ✓
+    cycleTap("other", "公園"); // ✓ — a keyword you know no longer calls the line up
+    expect(cueTriggered(dog, kw)).toBe(false);
+    expect(cueTriggered(park, kw)).toBe(false);
+    cycleTap("other", "犬"); // ★, in another episode
+    expect(cueTriggered(dog, kw)).toBe(true);
+    expect(cueTriggered({ start: 0, end: 2, text: "plain" }, kw)).toBe(false);
   });
 });
 
@@ -336,7 +344,7 @@ describe("i+1 detection", () => {
     expect(soleUnknown({ start: 0, end: 2, text: "plain" })).toBeNull();
   });
 
-  it("trusts cls when present, falls back to sole-unknown without it", () => {
+  it("is the sole unknown, except on a line already being reviewed", () => {
     expect(isIplus1(iplus)).toBe(true);
     expect(isIplus1({ ...iplus, cls: "reinforcement" })).toBe(false);
     expect(isIplus1({ ...iplus, cls: undefined })).toBe(true); // old sidecar
@@ -354,19 +362,8 @@ describe("tokenHighlight", () => {
     k: false,
     ...over,
   });
-  const lists = (over: Partial<PaintLists> = {}): PaintLists => ({
-    confirm: new Set(),
-    interest: new Set(),
-    shouldKnow: new Set(),
-    ...over,
-  });
-  const at = (
-    tier: SubTier,
-    tok: ReturnType<typeof t>,
-    target: string | null = null,
-    cls?: string,
-    global?: PaintLists,
-  ) => tokenHighlight(tok, tier, kw, hv, target, cls, global);
+  const at = (tier: SubTier, tok: ReturnType<typeof t>, target: string | null = null, cls?: string) =>
+    tokenHighlight(tok, tier, kw, hv, target, cls);
 
   it("off tier and non-content tokens get nothing", () => {
     expect(at("off", t({ l: "公園" }))).toBeNull();
@@ -391,30 +388,16 @@ describe("tokenHighlight", () => {
     expect(at("learn", t({ l: "既知", k: true, f: 500 }))).toBeNull(); // known stays silent
   });
 
-  it("the global lists paint at every tier but off and outrank the episode's hues", () => {
-    const q = lists({ confirm: new Set(["既知", "候補", "公園"]) });
-    expect(at("off", t({ l: "既知", k: true }), null, undefined, q)).toBeNull();
-    expect(at("focus", t({ l: "既知", k: true, f: 500 }), null, undefined, q)).toBe("hl-know");
-    expect(at("learn", t({ l: "既知", k: true }), null, undefined, q)).toBe("hl-know");
-    // blue beats the candidate, the curated keyword, and the i+1 target: it
-    // is a fact about the user, not this episode
-    expect(at("focus", t({ l: "候補" }), null, undefined, q)).toBe("hl-know");
-    expect(at("focus", t({ l: "公園" }), null, undefined, q)).toBe("hl-know");
-    expect(at("focus", t({ l: "候補" }), "候補", "i_plus_1", q)).toBe("hl-know");
-  });
-
-  it("blue › purple › green among the lists; purple and green beat pink/orange", () => {
-    const g = lists({
-      confirm: new Set(["a"]),
-      interest: new Set(["a", "b", "候補"]),
-      shouldKnow: new Set(["b", "c", "公園"]),
-    });
-    expect(at("focus", t({ l: "a" }), null, undefined, g)).toBe("hl-know");
-    expect(at("focus", t({ l: "b" }), null, undefined, g)).toBe("hl-int");
-    expect(at("focus", t({ l: "c" }), null, undefined, g)).toBe("hl-sk");
-    expect(at("focus", t({ l: "候補" }), null, undefined, g)).toBe("hl-int"); // over hl-hv
-    expect(at("focus", t({ l: "公園" }), null, undefined, g)).toBe("hl-sk"); // over kw
-    expect(at("learn", t({ l: "c" }), null, undefined, g)).toBe("hl-sk"); // over hl-unk
+  it("a listed word paints at every tier but off, over every hue of the episode's own", () => {
+    localStorage.setItem("fp.words", JSON.stringify({ rev: 1, phrases: {}, grammar: {},
+      words: { 公園: "confirm", 候補: "should_know", 新語: "interest" } }));
+    localStorage.setItem("fp.words.at", "1");
+    expect(at("off", t({ l: "公園" }))).toBeNull();
+    for (const tier of ["focus", "learn"] as const) {
+      expect(at(tier, t({ l: "公園" }))).toBe("hl-know"); // over kw
+      expect(at(tier, t({ l: "候補" }), "候補", "i_plus_1")).toBe("hl-sk"); // over the target
+      expect(at(tier, t({ l: "新語" }))).toBe("hl-int");
+    }
   });
 });
 
@@ -508,9 +491,10 @@ describe("playerView subtitle overlay", () => {
   });
 
   it("paints the transcript's think-you-know words blue in the overlay", async () => {
+    wordTable({ words: { 犬: "confirm" } });
     // the ledger thinks 犬 is known and wants it confirmed — the hue says so
     // even though the line is otherwise unremarkable at the default tier
-    const { root, video } = await mount({ ...TRANSCRIPT, confirm: ["犬"] });
+    const { root, video } = await mount();
     video.dispatchEvent(new Event("timeupdate")); // first cue — carries 犬
     const w = root.querySelector<HTMLElement>(".subs-overlay .w[data-lemma]")!;
     expect(w.dataset.lemma).toBe("犬");
@@ -561,18 +545,15 @@ describe("playerView subtitle overlay", () => {
         grammar: [{ pattern: "〜てしまう", start: 1, end: 3, status: "unknown" }],
       }],
     };
-    const paint = {
-      episode_id: EP, known: [], confirm: [], interest: [], grammar_confirm: ["〜てしまう"],
-      grammar_known: [], grammar_interest: [], grammar_unknown: [], at: "2026-09-08T00:00:00Z",
-    };
+    const words = { rev: 1, words: { 食べる: "known" }, phrases: {}, grammar: { "〜てしまう": "confirm" } };
     saveSettings({ serverUrl: "http://pc.ts.net:8321", token: "tok" });
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) => {
         if (String(url).includes("/transcript/"))
           return new Response(JSON.stringify(doc), { status: 200 });
-        if (String(url).includes("/paint"))
-          return new Response(JSON.stringify(paint), { status: 200 });
+        if (String(url).includes("/words"))
+          return new Response(JSON.stringify(words), { status: 200 });
         return new Response("{}", { status: 200 });
       }),
     );
@@ -759,8 +740,9 @@ describe("playerView subtitle overlay", () => {
     root.remove();
   });
 
-  it("paints the sidecar's should-know words green; a local ★ turns them purple", async () => {
-    const { root, video } = await mount({ ...TRANSCRIPT, should_know: ["犬"] });
+  it("paints should-know words green; a local ★ turns them purple", async () => {
+    wordTable({ words: { 犬: "should_know" } });
+    const { root, video } = await mount();
     video.dispatchEvent(new Event("timeupdate"));
     const dog = root.querySelector<HTMLElement>(".subs-overlay .w[data-lemma='犬']")!;
     expect(dog.classList.contains("hl-sk")).toBe(true);

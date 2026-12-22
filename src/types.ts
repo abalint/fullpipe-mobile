@@ -148,31 +148,15 @@ export interface TranscriptDoc {
   sentences: TranscriptSentence[];
 }
 
-/** GET /episodes/{id}/paint — the ledger's lists as of now, narrowed to one
-    episode (paint.ts). `known` is additive over the sidecar's frozen token
-    flags; the rest replace the sidecar's snapshot lists. `grammar_confirm`
-    holds curated line patterns awaiting a "do you know this?". */
-export interface PaintState {
-  episode_id: string;
-  known: string[];
-  /** Words ✗'d on the ledger and not since re-claimed: the one list that
-      SUBTRACTS from the sidecar's frozen token `k`. Absent from old states. */
-  unknown?: string[];
-  confirm: string[];
-  interest: string[];
-  should_know?: string[]; // absent from old cached states
-  grammar_confirm: string[];
-  /** The rest of the grammar axis (GRAMMAR.md — token-anchored units),
-      narrowed to this episode's patterns — absent from old cached states. */
-  grammar_known?: string[];
-  grammar_interest?: string[];
-  grammar_unknown?: string[];
-  /** The phrase axis (GRAMMAR.md), narrowed to this episode's phrases:
-      known / think-you-know / ★ — absent from old cached states. */
-  phrase_known?: string[];
-  phrase_confirm?: string[];
-  phrase_interest?: string[];
-  at: string;
+/** The one list a word / phrase / grammar pattern is on (words.ts). */
+export type WordList = "known" | "confirm" | "interest" | "should_know" | "unknown";
+
+/** GET /words — item → list; an item that is absent is unknown. */
+export interface WordTable {
+  rev: number;
+  words: Record<string, WordList>;
+  phrases: Record<string, WordList>;
+  grammar: Record<string, WordList>;
 }
 
 /** One JMdict sense/entry, compact wire form (tools/jmdict.py). */
@@ -589,6 +573,9 @@ export interface TapBatch {
   taps: TapEntry[];
   /** Popup opens without a mark — a "what was that?" is tracked, never judged. */
   lookups?: LookupEntry[];
+  /** [item, kind] of the marks in `taps` made since the last batch — the rest
+      are the episode's earlier ones, re-sent. */
+  changed?: [string, TapKind][];
 }
 
 /** Channel follow intent (SURVEY.md §4a) — a per-channel signal, not a video

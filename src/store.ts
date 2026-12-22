@@ -135,14 +135,19 @@ export function getTaps(episodeId: string): Record<string, TapMark> {
   return read(K.taps(episodeId), {});
 }
 
-/** The mark cycle: (none) → ✓ known → ★ interest → ✗ unknown → (none). */
+/** The mark cycle: (none) → ✓ known → ★ interest → ✗ unknown → (none).
+    `from` = the mark the button is showing, when it isn't the stored one (a
+    mark since overruled in another episode shows as none). */
 export function cycleTap(
   episodeId: string,
   lemma: string,
   painted?: LookupList,
   mode?: EncounterMode,
+  from: TapMark | "none" | "stored" = "stored",
 ): TapMark | undefined {
   const taps = getTaps(episodeId);
+  if (from === "none") delete taps[lemma];
+  else if (from !== "stored") taps[lemma] = from;
   if (painted || mode) {
     const ctx: MarkContext = {};
     if (painted) ctx.painted = painted;
@@ -154,27 +159,44 @@ export function cycleTap(
   else if (taps[lemma] === "u") delete taps[lemma];
   else taps[lemma] = "k";
   write(K.taps(episodeId), taps);
-  // the journal follows the latest mark anywhere; cycling back to no mark
-  // withdraws it (the server keeps whatever was already submitted)
-  const journal = getMarkJournal();
-  if (taps[lemma]) journal[lemma] = taps[lemma];
-  else delete journal[lemma];
-  write(MARKS_KEY, journal);
+  // the latest mark anywhere; cycling back to no mark withdraws it (the
+  // server keeps whatever was already submitted)
+  const pending = { ...getPendingMarks() };
+  if (taps[lemma]) pending[lemma] = { mark: taps[lemma], ep: episodeId };
+  else delete pending[lemma];
+  write(PENDING_KEY, pending);
   return taps[lemma];
 }
 
-// ---- global mark journal ------------------------------------------------------
-// Every ✓ / ★ / ✗ made on this phone, by lemma, regardless of episode — the
-// latest mark wins (paint.ts locallyMarked reads it ahead of the per-episode
-// stores for exactly that reason: a ✗ in tonight's show beats a stale ✓ in
-// an unfinished one). The per-episode tap stores above are cleared at close-out
-// (Mark watched, delete), but a ★ must keep painting purple in the next show
-// even when the phone is offline and the batch is still in the outbox, so the
-// paint layer (paint.ts locallyMarked) sweeps this too. Never cleared.
-const MARKS_KEY = "fp.marks";
+// ---- marks the ledger doesn't have yet ------------------------------------------
+// The latest mark on each item since the word table (words.ts) was pulled,
+// whichever episode it was made in: words.ts lays these over the table, so a
+// mark shows everywhere from the moment of the tap. Dropped once a table that
+// includes them has arrived.
+const PENDING_KEY = "fp.pending";
 
-export function getMarkJournal(): Record<string, TapMark> {
-  return read(MARKS_KEY, {});
+export interface PendingMark {
+  mark: TapMark;
+  ep: string;
+}
+let pendingRaw: string | null = null;
+let pendingMarks: Record<string, PendingMark> = {};
+
+export function getPendingMarks(): Readonly<Record<string, PendingMark>> {
+  const raw = localStorage.getItem(PENDING_KEY);
+  if (raw !== pendingRaw) {
+    pendingRaw = raw;
+    pendingMarks = read(PENDING_KEY, {});
+  }
+  return pendingMarks;
+}
+
+/** Drop the marks a fresh table covers, unless re-marked meanwhile. */
+export function settlePendingMarks(settled: [string, PendingMark][]): void {
+  const now = { ...getPendingMarks() };
+  for (const [key, was] of settled)
+    if (now[key]?.mark === was.mark && now[key].ep === was.ep) delete now[key];
+  write(PENDING_KEY, now);
 }
 
 export function clearTaps(episodeId: string): void {
@@ -304,11 +326,23 @@ export function submitTaps(episodeId: string): TapBatch {
   const painted = getMarkContext(episodeId);
   const entries = Object.entries(taps).map(([k, m]) => tapEntry(k, m, painted[k]));
   const batch: TapBatch = { episode_id: episodeId, batch_id: newId(), taps: entries };
+  const before = getSubmitted(episodeId);
+  const changed = new Set(Object.keys(taps).filter((k) => taps[k] !== before[k]));
   const lookups = lookupEntries(episodeId);
   if (lookups.length) batch.lookups = lookups;
   const action: OutboxAction = { id: newId(), kind: "taps", batch };
   const outbox = getOutbox();
   const stale = outbox.findIndex((a) => a.kind === "taps" && a.batch.episode_id === episodeId);
+  // the batch being replaced never arrived: what was new in it still is
+  const unsent = outbox[stale];
+  for (const [item, kind] of (unsent?.kind === "taps" && unsent.batch.changed) || []) {
+    const key = kind === "phrase" ? phraseTapKey(item) : kind === "grammar" ? grammarTapKey(item) : item;
+    if (taps[key]) changed.add(key);
+  }
+  if (changed.size) batch.changed = [...changed].map((k): [string, TapKind] => {
+    const { kind, item } = splitTapKey(k);
+    return [item, kind === "word" ? "" : kind];
+  });
   if (stale >= 0) {
     outbox[stale] = action;
     write(K.outbox, outbox);

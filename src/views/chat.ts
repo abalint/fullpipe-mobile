@@ -33,22 +33,10 @@ import { createGlossPopup } from "../gloss-popup";
 import type { GlossPopup } from "../gloss-popup";
 import { onTapSync, scheduleTapSync } from "../livesync";
 import { ReadRecorder } from "../manga";
-import {
-  applyPaintKnown,
-  fetchPaint,
-  getCachedPaint,
-  grammarListsFor,
-  listClass,
-  listsFor,
-  lookupListOf,
-  NO_LISTS,
-  paintsInterest,
-  phraseListsFor,
-  sameLists,
-} from "../paint";
-import type { PaintLists } from "../paint";
+import { paintReading } from "../highlight";
+import { onWords, refreshWords } from "../words";
 import { tokenSpan } from "../prep-render";
-import { getSubmitted, getTaps, newId, pendingTapCount } from "../store";
+import { newId, pendingTapCount } from "../store";
 import { flushOutbox } from "../sync";
 import type {
   ChatAbout,
@@ -186,7 +174,6 @@ export function chatView(arg?: string): HTMLElement {
   let conv: ChatConversation | null = cached?.conv.id === chatId ? cached.conv : null;
   let transcript: TranscriptDoc | null = conv ? cached!.transcript : null;
   let defs: Definitions = conv ? cached!.defs : {};
-  let lists: PaintLists = NO_LISTS;
   const local: ChatMessage[] = []; // typed here, not yet on the server's copy
   const blockEls = new Map<number, HTMLElement>();
   const blockChars = new Map<number, number>();
@@ -213,16 +200,11 @@ export function chatView(arg?: string): HTMLElement {
   const popup: GlossPopup = createGlossPopup({
     episodeId,
     defs: () => defs,
-    interest: () => lists.interest,
     grammarPoints: () => transcript?.grammar_points ?? {},
-    grammar: () => grammarListsFor(getCachedPaint(episodeId)),
-    phrases: () => phraseListsFor(getCachedPaint(episodeId)),
     onMarkChanged: () => {
       paintTaps();
       scheduleTapSync(episodeId);
     },
-    listOf: (lemma, ti, sentence) =>
-      lookupListOf(lemma, lists, !!(ti != null && sentence?.tokens?.[ti]?.k)),
     onLookup: () => scheduleTapSync(episodeId),
     mode: () => "page",
     extraClass: "fixed",
@@ -296,37 +278,13 @@ export function chatView(arg?: string): HTMLElement {
 
   // --- paint ---------------------------------------------------------------------------
   function paintTaps(): void {
-    const taps = getTaps(episodeId);
-    const submitted = getSubmitted(episodeId);
-    lists = listsFor(getCachedPaint(episodeId), transcript);
-    list.querySelectorAll<HTMLElement>(".w[data-lemma]").forEach((w) => {
-      const lemma = w.dataset.lemma!;
-      const mark = taps[lemma];
-      const lc = listClass(lemma, lists);
-      w.classList.toggle("hl-know", lc === "hl-know");
-      w.classList.toggle("hl-int", lc === "hl-int");
-      w.classList.toggle("hl-sk", lc === "hl-sk");
-      w.classList.toggle("tap-k", mark === "k");
-      w.classList.toggle("tap-h", paintsInterest(mark, lemma, lists.interest));
-      w.classList.toggle("tap-u", mark === "u");
-      w.classList.toggle("tap-committed", mark !== undefined && submitted[lemma] === mark);
-    });
+    paintReading(list, episodeId);
   }
+  onWords(root, paintTaps);
 
-  const livePaint = () =>
-    fetchPaint(episodeId).then((state) => {
-      if (!state || !root.isConnected) return;
-      const moved = applyPaintKnown(sentences(), state);
-      const nextLists = listsFor(state, transcript);
-      const same = sameLists(nextLists, lists);
-      lists = nextLists;
-      if (moved || !same) render(false);
-    });
-
-  onTapSync((ep, result) => {
+  onTapSync((ep) => {
     if (ep !== episodeId || !root.isConnected) return;
     paintTaps();
-    if (result?.sent) void livePaint();
   });
 
   // --- messages ------------------------------------------------------------------------
@@ -351,8 +309,6 @@ export function chatView(arg?: string): HTMLElement {
             if (n instanceof HTMLElement) {
               n.dataset.si = String(si);
               n.dataset.ti = String(ti);
-              const lc = listClass(t.l, lists);
-              if (lc) n.classList.add(lc);
             }
             ln.appendChild(n);
           });
@@ -404,7 +360,6 @@ export function chatView(arg?: string): HTMLElement {
     blockEls.clear();
     blockChars.clear();
     const messages = mergeMessages(conv?.messages ?? [], local);
-    lists = listsFor(getCachedPaint(episodeId), transcript);
     paintTopic();
     if (!messages.length)
       list.appendChild(
@@ -466,13 +421,12 @@ export function chatView(arg?: string): HTMLElement {
     try {
       const dictionary = api.getDefinitions(episodeId).catch(() => null); // best-effort
       const t = await api.getTranscript(episodeId);
-      applyPaintKnown(t.sentences, getCachedPaint(episodeId));
       transcript = t;
       defs = (await dictionary) ?? defs;
       if (!root.isConnected) return;
       render(false);
       saveCache();
-      void livePaint();
+      void refreshWords();
     } catch {
       // plain text meanwhile; try again shortly
       if (root.isConnected) tokenRetry = setTimeout(() => void pullTokens(), 5000);
@@ -588,7 +542,7 @@ export function chatView(arg?: string): HTMLElement {
   autosize();
   // marks made before this reopen and never sent (app killed mid-debounce)
   if (pendingTapCount(episodeId)) scheduleTapSync(episodeId);
-  if (transcript) void livePaint();
+  if (transcript) void refreshWords();
   void load();
   void loadList();
   // the view is attached after this returns: size the box to a restored

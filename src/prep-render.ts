@@ -3,6 +3,7 @@
 // prep page itself went 2026-09-10; the player holds the synopsis now).
 // Reading rules: ruby only where kanji needs glossing.
 
+import { listOfToken } from "./words";
 import type { Segs, Token } from "./types";
 
 const HAS_KANJI = /[㐀-鿿々〆]/;
@@ -81,11 +82,13 @@ export function tokenSpan(t: Token, targetLemma: string | null, anyWord = false)
     return document.createTextNode(t.s);
   const cls = ["w"];
   if (t.c) {
-    if (!t.k) cls.push("unk");
+    if (listOfToken(t) !== "known") cls.push("unk");
     if (targetLemma && t.l === targetLemma) cls.push("target");
   }
   const n = el("span", cls.join(" "));
   n.appendChild(rubyWord(t.s, t.r));
   if (t.l) n.dataset.lemma = t.l;
+  if (t.c) n.dataset.c = "";
+  if (t.k) n.dataset.k = "";
   return n;
 }

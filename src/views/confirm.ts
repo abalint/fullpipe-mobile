@@ -4,6 +4,7 @@
 // or "Not yet" (→ stays learning, snoozed until more exposures).
 // Server-backed; needs a connection.
 
+import { refreshWords } from "../words";
 import { api, ApiError } from "../api";
 import { rubyWord, segsNode } from "../prep-render";
 import type { ConfirmCandidate, DictEntry } from "../types";
@@ -94,9 +95,9 @@ function candidateCard(c: ConfirmCandidate, onDone: (known: boolean) => void): H
   let known = true;
   return reviewCard(c, [
     { label: "✓ I know it", primary: true,
-      run: async () => { known = true; await api.confirmWord(kind, c.lemma, true); } },
+      run: async () => { known = true; await api.confirmWord(kind, c.lemma, true); void refreshWords(); } },
     { label: "Not yet",
-      run: async () => { known = false; await api.confirmWord(kind, c.lemma, false); } },
+      run: async () => { known = false; await api.confirmWord(kind, c.lemma, false); void refreshWords(); } },
   ], () => onDone(known));
 }
 

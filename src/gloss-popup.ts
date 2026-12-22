@@ -18,8 +18,8 @@
 import { compoundRunsAt } from "./compounds";
 import type { CompoundRun } from "./compounds";
 import { inflectionAt } from "./inflection";
-import { grammarAt, NO_GRAMMAR, NO_PHRASES, phrasesAt } from "./paint";
-import type { GrammarLists, PhraseLists } from "./paint";
+import { grammarAt, phrasesAt } from "./paint";
+import { listOf, lookupListOf, standingMark } from "./words";
 import { rubyWord, segsNode } from "./prep-render";
 import { inContext } from "./readings";
 import { cycleTap, getTaps, grammarTapKey, phraseTapKey, recordLookup } from "./store";
@@ -29,7 +29,6 @@ import type {
   EncounterMode,
   GlossEntry,
   GrammarPoint,
-  LookupList,
   Segs,
   SentenceGrammar,
   SentencePhrase,
@@ -63,17 +62,8 @@ export interface VoiceLine {
 }
 
 export interface GlossPopupOptions {
-  /** The grammar axis (paint.ts grammarListsFor) — a pattern known, in the
-      think-you-know queue or starred shows as such in its layer / note. */
-  grammar?: () => GrammarLists;
   /** Gloss + JLPT tier per pattern (transcript `grammar_points`). */
   grammarPoints?: () => Record<string, GrammarPoint>;
-  /** The standing high-interest set (paint.ts interestFor) — a word starred
-      in another episode shows "interest ★" here too; the next tap is ✓. */
-  interest?: () => ReadonlySet<string>;
-  /** The phrase axis (paint.ts phraseListsFor) — a phrase starred or in the
-      think-you-know queue shows as such in its layer. */
-  phrases?: () => PhraseLists;
   episodeId: string;
   /** Live getters — defs/keywords load async and refresh after the popup is
       built, so the popup reads them at show() time, never at create() time. */
@@ -81,9 +71,6 @@ export interface GlossPopupOptions {
   keywords?(): Map<string, KeywordInfo>;
   /** Fired after the mark button cycles, so the host can repaint its spans. */
   onMarkChanged?(): void;
-  /** What the tapped word is painted as right now (paint.ts lookupListOf) —
-      recorded with every open (store.ts recordLookup). Absent ⇒ "none". */
-  listOf?(lemma: string, ti?: number, sentence?: PopupSentence): LookupList;
   /** Fired after an open is recorded, so the host can schedule the sync. */
   onLookup?(): void;
   /** Where the word is being met right now — the player's subtitle state
@@ -149,17 +136,18 @@ export function createGlossPopup(opts: GlossPopupOptions): GlossPopup {
   pop.style.display = "none";
   pop.addEventListener("click", (e) => e.stopPropagation()); // reading ≠ dismiss
 
-  /** The mark button for one item — a word (key = lemma) or a phrase (key =
-      store.ts phraseTapKey). `standing` is the ledger's ★ when the phone has
-      no mark of its own, so the label reads "interest ★" and the next tap
-      is the ✓ that graduates it. */
-  const markButton = (key: string, standing: boolean, painted?: LookupList): HTMLButtonElement => {
-    const local = getTaps(opts.episodeId)[key];
-    const shown = local === undefined && standing ? "h" : local;
-    const mark = el("button", "gp-mark", markLabel(shown)) as HTMLButtonElement;
+  /** The mark button for one item (key = tap key, store.ts). It shows where
+      the item is now: this episode's mark while it stands, else ★ when it is
+      on the want-to-know list — the next tap is then the ✓ that ends it. */
+  const markButton = (key: string): HTMLButtonElement => {
+    const stands = () => standingMark(getTaps(opts.episodeId)[key], listOf(key));
+    const painted = lookupListOf(key);
+    const mark = el("button", "gp-mark",
+      markLabel(stands() ?? (painted === "interest" ? "h" : undefined))) as HTMLButtonElement;
     mark.addEventListener("click", (e) => {
       e.stopPropagation();
-      mark.textContent = markLabel(cycleTap(opts.episodeId, key, painted, opts.mode?.()));
+      mark.textContent = markLabel(
+        cycleTap(opts.episodeId, key, painted, opts.mode?.(), stands() ?? "none"));
       opts.onMarkChanged?.();
     });
     return mark;
@@ -195,12 +183,7 @@ export function createGlossPopup(opts: GlossPopupOptions): GlossPopup {
     const head = el("div", "gp-head");
     head.appendChild(el("span", "gp-tag", "phrase"));
     head.appendChild(rubyWord(p.canonical, defs[p.canonical]?.[0]?.r[0]));
-    const lists = opts.phrases?.() ?? NO_PHRASES;
-    const phrasePainted: LookupList = lists.known.has(p.canonical) ? "known"
-      : lists.confirm.has(p.canonical) ? "confirm"
-      : lists.interest.has(p.canonical) ? "interest" : "none";
-    head.appendChild(markButton(phraseTapKey(p.canonical), lists.interest.has(p.canonical),
-      phrasePainted));
+    head.appendChild(markButton(phraseTapKey(p.canonical)));
     layer.appendChild(head);
     if (p.surface && p.surface !== p.canonical) {
       const row = el("div", "gp-inflect");
@@ -215,12 +198,6 @@ export function createGlossPopup(opts: GlossPopupOptions): GlossPopup {
     return layer;
   };
 
-  /** What a grammar pattern is painted as right now (the lookup context). */
-  const grammarPainted = (pattern: string, lists: GrammarLists): LookupList =>
-    lists.known.has(pattern) ? "known"
-      : lists.confirm.has(pattern) ? "confirm"
-      : lists.interest.has(pattern) ? "interest" : "none";
-
   /** The grammar layer: the pattern as its own item — head (tag, pattern,
       tier, its own mark), how it surfaces on this line, the curate pass's
       note for this line, the taxonomy gloss. */
@@ -232,9 +209,7 @@ export function createGlossPopup(opts: GlossPopupOptions): GlossPopup {
     head.appendChild(el("span", "gp-pattern", g.pattern));
     const point = opts.grammarPoints?.()[g.pattern];
     if (point?.level != null) head.appendChild(el("span", "gp-level", `N${point.level}`));
-    const lists = opts.grammar?.() ?? NO_GRAMMAR;
-    head.appendChild(markButton(grammarTapKey(g.pattern), lists.interest.has(g.pattern),
-      grammarPainted(g.pattern, lists)));
+    head.appendChild(markButton(grammarTapKey(g.pattern)));
     layer.appendChild(head);
     if (g.start != null && g.end != null) {
       const surface = tokens.slice(g.start, g.end).map((t) => t.s).join("");
@@ -255,8 +230,8 @@ export function createGlossPopup(opts: GlossPopupOptions): GlossPopup {
   const show = (lemma: string, ti?: number, sentence?: PopupSentence) => {
     // a look-up is counted, never judged: the word keeps its lists and status;
     // the same paint rides on a mark made from this popup (cycleTap)
-    const painted: LookupList = opts.listOf?.(lemma, ti, sentence) ?? "none";
-    recordLookup(opts.episodeId, lemma, painted, opts.mode?.());
+    const frozen = ti != null && !!sentence?.tokens?.[ti]?.k;
+    recordLookup(opts.episodeId, lemma, lookupListOf(lemma, frozen), opts.mode?.());
     opts.onLookup?.();
     const info = opts.keywords?.().get(lemma);
     const defs = opts.defs();
@@ -296,7 +271,7 @@ export function createGlossPopup(opts: GlossPopupOptions): GlossPopup {
     // token's reading leads (市 → し the city, not いち the market)
     const ctx = inContext(entries, lemma, ti != null ? lineTokens[ti] : undefined);
     head.appendChild(rubyWord(lemma, info?.entry.reading ?? ctx.reading));
-    head.appendChild(markButton(lemma, !!opts.interest?.().has(lemma), painted));
+    head.appendChild(markButton(lemma));
     word.appendChild(head);
     // how the tapped word is conjugated HERE — deterministic from the
     // token chain (inflection.ts), so it works on every line, not just
@@ -334,19 +309,17 @@ export function createGlossPopup(opts: GlossPopupOptions): GlossPopup {
     // word sits in is its grammar layer above, and the rest of the line's
     // units (mostly bare particles — 〜が, 〜を, 〜て …) are reached by
     // tapping them, never listed under an unrelated word.
-    const glists = opts.grammar?.() ?? NO_GRAMMAR;
     const unplaced = (sentence?.grammar ?? []).filter((g) => g.start == null || g.end == null);
     for (const g of unplaced) {
       const row = el("div", "gp-line-note gp-line-grammar");
       row.appendChild(el("span", "gp-tag", g.proposed ? "grammar?" : "grammar"));
       // in the ledger's think-you-know queue → the same blue as a word there
-      const ask = glists.confirm.has(g.pattern);
+      const ask = listOf(grammarTapKey(g.pattern)) === "confirm";
       row.appendChild(el("span", `gp-pattern${ask ? " know" : ""}`, g.pattern));
       if (ask) row.appendChild(el("span", "gp-ask", " · think you know this?"));
       if (g.note) row.appendChild(document.createTextNode(` — ${g.note}`));
       if (!g.proposed)
-        row.appendChild(markButton(grammarTapKey(g.pattern), glists.interest.has(g.pattern),
-          grammarPainted(g.pattern, glists)));
+        row.appendChild(markButton(grammarTapKey(g.pattern)));
       word.appendChild(row);
     }
     // the phrases the tap is NOT inside — a phrase belongs to the
@@ -358,8 +331,7 @@ export function createGlossPopup(opts: GlossPopupOptions): GlossPopup {
       row.appendChild(el("span", "gp-pattern", p.canonical));
       if (p.surface && p.surface !== p.canonical)
         row.appendChild(document.createTextNode(` — here: ${p.surface}`));
-      const lists = opts.phrases?.() ?? NO_PHRASES;
-      row.appendChild(markButton(phraseTapKey(p.canonical), lists.interest.has(p.canonical)));
+      row.appendChild(markButton(phraseTapKey(p.canonical)));
       word.appendChild(row);
     }
     // the whole line, when the curate pass judged it needed saying (manga

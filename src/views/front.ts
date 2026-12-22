@@ -54,20 +54,8 @@ import {
   setDismissed,
   syncDismissals,
 } from "../news";
-import {
-  applyPaintKnown,
-  fetchPaint,
-  getCachedPaint,
-  grammarListsFor,
-  listClass,
-  listsFor,
-  lookupListOf,
-  NO_LISTS,
-  paintsInterest,
-  phraseListsFor,
-  sameLists,
-} from "../paint";
-import type { ListSnapshot, PaintLists } from "../paint";
+import { paintReading } from "../highlight";
+import { onWords, refreshWords } from "../words";
 import { tokenSpan } from "../prep-render";
 import { bindDownloadButton, downloadStatus, startDownload, wasCancelled, watchDownloads } from "../downloads";
 import { getVideoRecord } from "../video";
@@ -76,8 +64,6 @@ import { finishedEpisodes, groupSeries, isDone } from "../series";
 import {
   cacheJobs,
   getCachedJobs,
-  getSubmitted,
-  getTaps,
   getViewLog,
   pendingTapCount,
 } from "../store";
@@ -139,8 +125,7 @@ interface OpenItem {
   id: string;
   doc: NewsDoc;
   sentences: TranscriptSentence[];
-  snapshot: ListSnapshot & Pick<TranscriptDoc, "grammar_points">;
-  lists: PaintLists;
+  snapshot: Pick<TranscriptDoc, "grammar_points">;
   defs: Definitions;
   body: HTMLElement;
   blockEls: HTMLElement[];
@@ -265,39 +250,12 @@ export function frontView(dateArg?: string): HTMLElement {
   window.addEventListener("hashchange", cleanup, { once: true });
 
   // --- paint ---------------------------------------------------------------------
-  const paintTaps = (item: OpenItem) => {
-    const taps = getTaps(item.id);
-    const submitted = getSubmitted(item.id);
-    item.lists = listsFor(getCachedPaint(item.id), item.snapshot);
-    item.body.querySelectorAll<HTMLElement>(".w[data-lemma]").forEach((w) => {
-      const lemma = w.dataset.lemma!;
-      const mark = taps[lemma];
-      const lc = listClass(lemma, item.lists);
-      w.classList.toggle("hl-know", lc === "hl-know");
-      w.classList.toggle("hl-int", lc === "hl-int");
-      w.classList.toggle("hl-sk", lc === "hl-sk");
-      w.classList.toggle("tap-k", mark === "k");
-      w.classList.toggle("tap-h", paintsInterest(mark, lemma, item.lists.interest));
-      w.classList.toggle("tap-u", mark === "u");
-      w.classList.toggle("tap-committed", mark !== undefined && submitted[lemma] === mark);
-    });
-  };
+  const paintTaps = (item: OpenItem) => paintReading(item.body, item.id);
+  onWords(root, () => open.forEach(paintTaps));
 
-  const livePaint = (item: OpenItem) =>
-    fetchPaint(item.id).then((fresh) => {
-      if (!fresh || !root.isConnected || open.get(item.id) !== item) return;
-      const moved = applyPaintKnown(item.sentences, fresh);
-      const nextLists = listsFor(fresh, item.snapshot);
-      const same = sameLists(nextLists, item.lists);
-      item.lists = nextLists;
-      if (moved || !same) renderBlocks(item);
-    });
-
-  onTapSync((ep, result) => {
+  onTapSync((ep) => {
     const item = open.get(ep);
-    if (!item || !root.isConnected) return;
-    paintTaps(item);
-    if (result?.sent) void livePaint(item);
+    if (item && root.isConnected) paintTaps(item);
   });
 
   // --- an item's text --------------------------------------------------------------
@@ -323,8 +281,6 @@ export function frontView(dateArg?: string): HTMLElement {
           if (n instanceof HTMLElement) {
             n.dataset.si = String(si);
             n.dataset.ti = String(ti);
-            const lc = listClass(t.l, item.lists);
-            if (lc) n.classList.add(lc);
           }
           ln.appendChild(n);
         });
@@ -453,14 +409,11 @@ export function frontView(dateArg?: string): HTMLElement {
     }
     if (!root.isConnected || !wrap.classList.contains("open")) return; // collapsed / left meanwhile
     const { doc, transcript, defs } = bundle;
-    const paint = getCachedPaint(row.id);
-    applyPaintKnown(transcript.sentences, paint);
     const item: OpenItem = {
       id: row.id,
       doc,
       sentences: transcript.sentences,
       snapshot: transcript,
-      lists: NO_LISTS,
       defs,
       body,
       blockEls: [],
@@ -473,20 +426,14 @@ export function frontView(dateArg?: string): HTMLElement {
         pageCount: doc.block_count,
       }),
     };
-    item.lists = listsFor(paint, item.snapshot);
     item.popup = createGlossPopup({
       episodeId: row.id,
       defs: () => item.defs,
-      interest: () => item.lists.interest,
       grammarPoints: () => item.snapshot.grammar_points ?? {},
-      grammar: () => grammarListsFor(getCachedPaint(row.id)),
-      phrases: () => phraseListsFor(getCachedPaint(row.id)),
       onMarkChanged: () => {
         paintTaps(item);
         scheduleTapSync(row.id);
       },
-      listOf: (lemma, ti, sentence) =>
-        lookupListOf(lemma, item.lists, !!(ti != null && sentence?.tokens?.[ti]?.k)),
       onLookup: () => scheduleTapSync(row.id),
       mode: () => "page",
       extraClass: "fixed",
@@ -496,7 +443,7 @@ export function frontView(dateArg?: string): HTMLElement {
     renderBlocks(item);
     // marks made before this reopen and never sent (app killed mid-debounce)
     if (pendingTapCount(row.id)) scheduleTapSync(row.id);
-    void livePaint(item);
+    void refreshWords();
     // the article a widget headline asked for: at the top once its text is in
     if (wantedArticle() === row.id) wrap.scrollIntoView?.({ block: "start" });
     track();

@@ -44,7 +44,6 @@ import { buildPlaylist, PassiveAudio, VideoSession } from "../audio";
 import type { PassiveAudioState } from "../audio";
 import { createGlossPopup } from "../gloss-popup";
 import type { KeywordInfo } from "../gloss-popup";
-import { NO_CONFIRM } from "../lists";
 import {
   getSubTier,
   isIplus1,
@@ -54,20 +53,7 @@ import {
   SUB_TIERS,
   tokenHighlight,
 } from "../highlight";
-import {
-  applyPaintKnown,
-  fetchPaint,
-  getCachedPaint,
-  grammarListsFor,
-  listsFor,
-  lookupListOf,
-  NO_GRAMMAR,
-  NO_LISTS,
-  paintsInterest,
-  phraseListsFor,
-  NO_PHRASES,
-} from "../paint";
-import type { GrammarLists, ListSnapshot, PaintLists, PhraseLists } from "../paint";
+import { onWords, listOf, listOfToken, refreshWords } from "../words";
 import { segsNode, tokenSpan } from "../prep-render";
 import { epLabel } from "../series";
 import {
@@ -75,11 +61,11 @@ import {
   cachePrep,
   getCachedJobs,
   getCachedPrep,
-  getTaps,
+  grammarTapKey,
   queuePassive,
   queueWatched,
 } from "../store";
-import { onTapSync, scheduleTapSync, syncTapsNow } from "../livesync";
+import { scheduleTapSync, syncTapsNow } from "../livesync";
 import { ratingBlock, removeJob, thumbPair, thumbsBlock } from "./queue";
 import type { RatingEl } from "./queue";
 import { flushSoon } from "../sync";
@@ -102,11 +88,9 @@ import type {
   GrammarPoint,
   Definitions,
   Job,
-  PaintState,
   PrepDoc,
   SentenceGrammar,
   SentencePhrase,
-  TapMark,
   Token,
 } from "../types";
 
@@ -428,22 +412,19 @@ export function keywordIndex(doc: PrepDoc | null): Map<string, KeywordInfo> {
 /** Grammar patterns on this cue that sit in the confirm queue and have no
     span to paint (curate-only tags) — the line badge covers those; a
     placed unit paints its own span blue instead. */
-export function cueGrammarConfirm(c: Cue, grammarConfirm: ReadonlySet<string>): string[] {
+export function cueGrammarConfirm(c: Cue): string[] {
   return (c.grammar ?? []).filter((g) => g.start == null)
-    .map((g) => g.pattern).filter((p) => grammarConfirm.has(p));
+    .map((g) => g.pattern).filter((p) => listOf(grammarTapKey(p)) === "confirm");
 }
 
-/** kw-mode gate: does this line carry a noted keyword or a ★ word (marked
-    here, or standing interest from any other show)? */
-export function cueTriggered(
-  c: Cue,
-  keywords: Map<string, KeywordInfo>,
-  taps: Record<string, TapMark>,
-  interest: ReadonlySet<string> = NO_CONFIRM,
-): boolean {
-  return !!c.tokens?.some(
-    (t) => t.l && (keywords.has(t.l) || paintsInterest(taps[t.l], t.l, interest)),
-  );
+/** kw-mode gate: does this line carry a ★ word, or a noted keyword you
+    don't know yet? */
+export function cueTriggered(c: Cue, keywords: Map<string, KeywordInfo>): boolean {
+  return !!c.tokens?.some((t) => {
+    if (!t.l) return false;
+    const list = listOfToken(t);
+    return list === "interest" || (keywords.has(t.l) && list !== "known");
+  });
 }
 
 export function fmtClock(sec: number): string {
@@ -463,21 +444,14 @@ async function loadTokenCues(
 ): Promise<{
   cues: Cue[];
   candidates: string[];
-  snapshot: ListSnapshot; // the sidecar's copy of the global lists
   curated: boolean;
   grammarPoints: Record<string, GrammarPoint>; // gloss + tier per pattern on any line
 } | null> {
-  const snap = (d: ListSnapshot): ListSnapshot => ({
-    confirm: d.confirm,
-    interest: d.interest,
-    should_know: d.should_know,
-  });
   const local = await loadLocalTranscript(ep);
   if (local?.sentences?.length)
     return {
       cues: local.sentences,
       candidates: local.candidates ?? [],
-      snapshot: snap(local),
       curated: local.curated ?? false,
       grammarPoints: local.grammar_points ?? {},
     };
@@ -487,7 +461,6 @@ async function loadTokenCues(
       return {
         cues: doc.sentences,
         candidates: doc.candidates ?? [],
-        snapshot: snap(doc),
         curated: true,
         grammarPoints: doc.grammar_points ?? {},
       };
@@ -548,18 +521,12 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
     episodeId,
     defs: () => defs,
     keywords: () => keywords,
-    grammar: () => grammarLists,
     grammarPoints: () => grammarPoints,
-    interest: () => lists.interest,
-    phrases: () => phraseLists,
     // a watch-time mark syncs on its own (livesync.ts) — nothing to submit
     onMarkChanged: () => {
       paintTaps();
       scheduleTapSync(episodeId);
     },
-    // the live `k` flag (applyPaintKnown) says known; else the list it is on
-    listOf: (lemma, ti, sentence) =>
-      lookupListOf(lemma, lists, !!(ti != null && sentence?.tokens?.[ti]?.k)),
     onLookup: () => scheduleTapSync(episodeId),
     mode: () => (audioMode ? "audio" : getSubMode()),
   });
@@ -568,31 +535,7 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
   // high-value lemmas for the focus tier: the transcript's ranked candidates,
   // else (old sidecar) the prep glossary — keywords win priority either way
   let highValue = new Set<string>();
-  // the ledger's three global lists narrowed to this episode (blue / purple
-  // / green) — the live paint state's when we have one, else the
-  // transcript's snapshot, plus this phone's own marks
-  let lists: PaintLists = NO_LISTS;
-  // the phrase axis (paint.ts): each curated phrase span paints from its own
-  // state, never its tokens' — the words-known / phrase-unknown gap shows
-  let phraseLists: PhraseLists = NO_PHRASES;
-  // the grammar axis (paint.ts): each detected unit paints from the
-  // pattern's own state — 〜てしまう can be unknown while 食べる and て are known
-  let grammarLists: GrammarLists = NO_GRAMMAR;
   let grammarPoints: Record<string, GrammarPoint> = {};
-  let snapshot: ListSnapshot = {};
-  // curate-only line patterns (no span) in the confirm queue (line badge)
-  let grammarConfirm: ReadonlySet<string> = NO_CONFIRM;
-  // paint.ts: the ledger's lists as of now, overlaid on the cached sidecar
-  // (known is additive; the lists and grammar replace the snapshot)
-  let paint: PaintState | null = getCachedPaint(episodeId);
-  const applyPaint = (doc: ListSnapshot) => {
-    snapshot = doc;
-    applyPaintKnown(cues, paint);
-    lists = listsFor(paint, doc);
-    phraseLists = phraseListsFor(paint);
-    grammarLists = grammarListsFor(paint);
-    grammarConfirm = grammarLists.confirm;
-  };
   const fallbackHighValue = (doc: PrepDoc | null) => {
     if (!highValue.size && doc) highValue = new Set(doc.glossary.map((g) => g.lemma));
   };
@@ -872,18 +815,13 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
   let lineStarts: number[] | null = null; // ASR-aligned starts; null → weights
   let badgeLine = 0; // which line carries the +1 badge (the target's line)
 
-  /** In-place repaint of the spans on screen after a mark moves: the global
-      lists are recomputed (a ★ takes a word from green to purple, a ✓ ends
-      both), each word's highlight is re-derived (highlight.ts — the same
-      pass the manga reader runs), and the tap classes layered on top.
-      Keeps the span elements, so an open popup stays anchored. */
+  /** In-place repaint of the spans on screen after a word moved lists
+      (highlight.ts — the same pass the manga reader runs). Keeps the span
+      elements, so an open popup stays anchored. */
   const paintTaps = () => {
-    lists = listsFor(paint, snapshot);
-    phraseLists = phraseListsFor(paint);
-    grammarLists = grammarListsFor(paint);
     const c = current >= 0 ? cues[current] : undefined;
     paintWordSpans(overlay, () => c, {
-      episodeId, tier: getSubTier(), lists, phraseLists, grammarLists, keywords, highValue,
+      episodeId, tier: getSubTier(), keywords, highValue,
     });
   };
 
@@ -908,7 +846,7 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
       line.appendChild(el("span", "iplus-badge", "+1"));
     // a grammar point on this line is waiting for your yes/no (blue, like a
     // word in the same queue) — badge the first line; tap any word for it
-    if (tier !== "off" && k === 0 && cueGrammarConfirm(c, grammarConfirm).length) {
+    if (tier !== "off" && k === 0 && cueGrammarConfirm(c).length) {
       const b = el("span", "know-badge", "?");
       b.title = "grammar point on this line — do you know it? (Progress tab)";
       line.appendChild(b);
@@ -918,7 +856,7 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
       if (n instanceof HTMLElement) {
         // index within the cue's full token list → inflection-chain lookup
         n.dataset.ti = String(c.tokens!.indexOf(t));
-        const hl = tokenHighlight(t, tier, keywords, highValue, target, c.cls, lists);
+        const hl = tokenHighlight(t, tier, keywords, highValue, target, c.cls);
         if (hl) n.classList.add(hl);
       }
       line.appendChild(n);
@@ -965,7 +903,7 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
     const c = cues[i];
     const mode = getSubMode();
     if (mode === "off") return;
-    if (mode === "kw" && !cueTriggered(c, keywords, getTaps(episodeId), lists.interest)) return;
+    if (mode === "kw" && !cueTriggered(c, keywords)) return;
     const budget = budgetEms();
     if (c.tokens) {
       const lines = chunkTokens(c.tokens, budget);
@@ -1004,24 +942,9 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
         cues = extendCues(tokenized.cues);
         highValue = new Set(tokenized.candidates);
         grammarPoints = tokenized.grammarPoints;
-        applyPaint(tokenized.snapshot);
         fallbackHighValue(getCachedPrep(episodeId));
-        // then the live lists: what's become known / entered a list since
-        // this sidecar was pulled — repaint if the server answers
-        const livePaint = () =>
-          fetchPaint(episodeId).then((fresh) => {
-            if (!fresh || !root.isConnected) return;
-            paint = fresh;
-            applyPaint(snapshot);
-            repaintCue();
-          });
-        void livePaint();
-        // and again after each mark batch lands: the ledger re-judges on the
-        // spot (a ✗ can put a word straight onto blue / green), so the
-        // promotion shows in this sitting, not the next
-        onTapSync((ep, result) => {
-          if (ep === episodeId && result?.sent && root.isConnected) void livePaint();
-        });
+        onWords(root, () => repaintCue());
+        void refreshWords();
         if (!tokenized.curated || sidecarsOutdated(episodeId)) {
           // sidecar was downloaded pre-curation (no grammar/phrase notes, no
           // curate-authored defs) or on an old wire format (e.g. content-
@@ -1030,7 +953,6 @@ export function playerView(episodeId: string, startAt?: number): HTMLElement {
             if (!fresh?.curated || !root.isConnected) return;
             cues = extendCues(fresh.sentences);
             highValue = new Set(fresh.candidates ?? []);
-            applyPaint(fresh);
             fallbackHighValue(getCachedPrep(episodeId));
             defs = (await loadLocalDefinitions(episodeId)) ?? defs;
             repaintCue();

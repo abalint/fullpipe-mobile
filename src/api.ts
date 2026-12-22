@@ -17,7 +17,7 @@ import type {
   MangaDoc,
   MangaLibrary,
   MangaVoiceIndex,
-  PaintState,
+  WordTable,
   PrepDoc,
   SeriesRating,
   Stats,
@@ -220,9 +220,9 @@ export const api = {
   // in-app player's subtitle overlay — /prep only ships the i+1 subset
   getTranscript: (id: string) =>
     request<TranscriptDoc>(`/transcript/${encodeURIComponent(id)}`),
-  // live highlight state for one episode (paint.ts): what's known / in the
-  // confirm queue / wanted NOW, narrowed to this episode's words + patterns
-  getPaint: (id: string) => request<PaintState>(`/episodes/${encodeURIComponent(id)}/paint`),
+  // the list every word is on (words.ts); `rev` = the copy we hold
+  getWords: (rev?: number) =>
+    request<WordTable | { rev: number; same: true }>(`/words${rev != null ? `?rev=${rev}` : ""}`),
   definitionsUrl: (id: string) => `${base()}/definitions/${encodeURIComponent(id)}`,
   // the newsroom's edition for a day (latest when no date) and one item's
   // block structure (tokens ride in /transcript, like a page)
